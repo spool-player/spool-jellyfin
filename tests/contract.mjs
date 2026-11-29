@@ -13,6 +13,7 @@ import { settingsContracts } from './settings.mjs';
 import { remoteContracts } from './remote.mjs';
 import { logging } from './host.mjs';
 import { downloadContracts } from './downloads.mjs';
+import { hardeningContracts } from './hardening.mjs';
 const quiet = logging();
 
 let step = 'start';
@@ -408,7 +409,8 @@ export function run() {
         'GET /Users/ua/Views': { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies',
             ImageTags: { Primary: 'p' } }] },
         'POST /Items/film/PlaybackInfo': call => respond({ PlaySessionId: 'session', MediaSources: [
-            { Id: 'theatrical', SupportsDirectPlay: true, Container: 'mp4' },
+            { Id: 'theatrical', SupportsDirectPlay: true, Container: 'mp4',
+                MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] },
             { Id: 'extended', SupportsDirectPlay: call.body.MediaSourceId !== 'extended',
                 SupportsDirectStream: false, Container: 'mkv',
                 TranscodingUrl: call.body.EnableDirectPlay ? '/videos/film/master.m3u8?x=1'
@@ -424,14 +426,15 @@ export function run() {
     });
 
     step = 'browse';
-    return metadataContracts().then(previewContracts).then(() => downloadContracts()).then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
+    return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
+        .then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => {
         step = 'browse';
         return Promise.all([a.browse({ limit: 1 }, jf.host), b.browse({ limit: 1 }, jf.host)]);
     })
         .then(pages => {
             const page = pages[0];
-            check(page.total === 3 && !page.exhausted && page.cursor === '1', 'paging from TotalRecordCount');
+            check(page.total === 3 && !page.exhausted && page.cursor === '1' && page.seekable, 'paging from TotalRecordCount');
             const item = page.items[0];
             check(item.externalIds.Imdb === 'tt1' && item.resumeTicks === '500' && item.favorite, 'user data');
             check(item.season === 0, 'season zero (specials) is kept');
@@ -450,8 +453,8 @@ export function run() {
                 'filtered nonempty backend pages advance by their raw row count');
             return a.browse({ limit: 1, offset: 2 }, jf.host);
         }).then(page => {
-            check(page.seekable === true && jf.calls[jf.calls.length - 1].url.indexOf('StartIndex=2') > 0,
-                'a seekable listing starts at a requested row');
+            check(!page.seekable && jf.calls[jf.calls.length - 1].url.indexOf('StartIndex=2') > 0,
+                'a listing starts at the requested row and reports dropped positions');
             return fails(() => a.browse({ limit: 1, offset: 1.5 }, jf.host), 'invalid_cursor');
         }).then(() => {
             return fails(() => a.browse({ cursor: '../1' }, jf.host), 'invalid_cursor');

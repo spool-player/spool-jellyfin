@@ -10,19 +10,20 @@ export const fields = 'SortName,Overview,ProductionYear,PremiereDate,EndDate,Sta
 // edition's Trickplay map when it is actually needed for playback.
 export const detailFields = fields + ',People,MediaSources,ExternalUrls';
 
-export const collectionTypes = {
+export const collectionTypes = Object.freeze(Object.assign(Object.create(null), {
     movies: 'Movie', tvshows: 'Series', playlists: 'Playlist', boxsets: 'BoxSet',
     music: 'MusicAlbum', books: 'Book,AudioBook', photos: 'PhotoAlbum,Photo', musicvideos: 'MusicVideo',
     homevideos: 'Folder,Video,PhotoAlbum,Photo'
-};
+}));
 
 // Ticks can exceed JS's safe integers; pass them on as decimal strings.
 export function ticks(value) {
-    if (value === undefined || value === null)
+    if (Number.isSafeInteger(value) && value >= 0)
+        return String(value);
+    if (typeof value !== 'string' || !/^\d+$/.test(value))
         return undefined;
-    if (typeof value === 'string' && /^\d+$/.test(value))
-        return value;
-    return Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
+    const decimal = value.replace(/^0+(?=\d)/, '');
+    return decimal.length < 19 || (decimal.length === 19 && decimal <= '9223372036854775807') ? decimal : undefined;
 }
 
 // Jellyfin writes seven fractional digits, which Date.parse does not take.
@@ -33,91 +34,121 @@ export function time(value) {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function id(value) {
-    return typeof value === 'string' && value ? value : undefined;
+export function id(value) {
+    if (typeof value !== 'string' || !value.trim() || value === '.' || value === '..' || /[\u0000-\u001f\u007f]/.test(value))
+        return undefined;
+    try {
+        encodeURIComponent(value);
+        return value;
+    } catch (error) {
+        return undefined;
+    }
 }
 
-function stream(raw) {
+export const array = value => Array.isArray(value) ? value : [];
+export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const text = value => typeof value === 'string' ? value : '';
+const number = value => Number.isFinite(value) && value >= 0 ? value : 0;
+export const mediaSources = value => array(value).filter(source => source && id(source.Id));
+export const mediaStreams = value => array(value).filter(stream => stream && ['Video', 'Audio', 'Subtitle'].includes(stream.Type));
+export const hasStreamIndex = raw => Number.isSafeInteger(raw.Index) && raw.Index >= 0 && raw.Index <= 2147483647;
+
+export function stream(raw) {
     return {
-        index: raw.Index, type: raw.Type, codec: raw.Codec || '', profile: raw.Profile || '',
-        language: raw.Language || '', title: raw.DisplayTitle || raw.Title || '',
-        width: raw.Width || 0, height: raw.Height || 0, frameRate: raw.RealFrameRate || raw.AverageFrameRate || 0,
-        bitrate: raw.BitRate || 0, bitDepth: raw.BitDepth || 0, channels: raw.Channels || 0,
-        sampleRate: raw.SampleRate || 0, range: raw.VideoRange || '', rangeType: raw.VideoRangeType || '',
-        default: Boolean(raw.IsDefault), forced: Boolean(raw.IsForced), external: Boolean(raw.IsExternal),
-        interlaced: Boolean(raw.IsInterlaced)
+        index: raw.Index, type: raw.Type, codec: text(raw.Codec), profile: text(raw.Profile),
+        language: text(raw.Language), title: text(raw.DisplayTitle) || text(raw.Title),
+        width: number(raw.Width), height: number(raw.Height),
+        frameRate: number(raw.RealFrameRate) || number(raw.AverageFrameRate),
+        bitrate: number(raw.BitRate), bitDepth: number(raw.BitDepth), channels: number(raw.Channels),
+        sampleRate: number(raw.SampleRate), range: text(raw.VideoRange), rangeType: text(raw.VideoRangeType),
+        default: raw.IsDefault === true, forced: raw.IsForced === true,
+        external: raw.IsExternal === true || raw.Type === 'Subtitle' && raw.DeliveryMethod === 'External',
+        interlaced: raw.IsInterlaced === true
     };
 }
-export { stream };
 
 // Only the file name leaves the server: full paths reveal its layout.
 function variant(raw) {
     return {
-        id: String(raw.Id), label: raw.Name || '', container: (raw.Container || '').split(',')[0],
-        filename: (raw.Path || '').split(/[\\/]/).pop(), sizeBytes: ticks(raw.Size),
-        bitrate: raw.Bitrate || 0, runtimeTicks: ticks(raw.RunTimeTicks),
-        streams: (raw.MediaStreams || []).map(stream)
+        id: raw.Id, label: text(raw.Name), container: text(raw.Container).split(',')[0],
+        filename: (!raw.IsRemote && (!raw.Protocol || raw.Protocol === 'File') ? text(raw.Path) : '').split(/[\\/]/).pop(),
+        sizeBytes: ticks(raw.Size), bitrate: number(raw.Bitrate), runtimeTicks: ticks(raw.RunTimeTicks),
+        streams: mediaStreams(raw.MediaStreams).filter(hasStreamIndex).map(stream)
     };
 }
 
 export function item(raw, features = {}) {
-    if (!id(raw.Id))
+    if (!raw || !id(raw.Id))
         throw new Error('missing_id');
     const user = raw.UserData || {};
     const images = raw.ImageTags || {};
+    const backdrops = array(raw.BackdropImageTags);
     const result = {
-        id: raw.Id, title: raw.Name || '', sortName: raw.SortName || '', type: raw.Type || 'Folder',
+        id: raw.Id, title: text(raw.Name), sortName: text(raw.SortName), type: text(raw.Type) || 'Folder',
         entryId: typeof raw.PlaylistItemId === 'string' ? id(raw.PlaylistItemId)
             : Number.isSafeInteger(raw.PlaylistItemId) ? String(raw.PlaylistItemId) : undefined,
-        overview: raw.Overview || '', year: raw.ProductionYear || 0,
+        overview: text(raw.Overview), year: number(raw.ProductionYear),
         runtimeTicks: ticks(raw.RunTimeTicks), resumeTicks: ticks(user.PlaybackPositionTicks),
-        favorite: Boolean(user.IsFavorite), played: Boolean(user.Played), playCount: user.PlayCount || 0,
-        datePlayed: user.LastPlayedDate || '', dateCreated: raw.DateCreated || '',
-        dateUpdated: raw.DateLastContentAdded || '', premiereDate: raw.PremiereDate || '', endDate: raw.EndDate || '',
-        status: raw.Status || '', childCount: raw.ChildCount || raw.RecursiveItemCount || 0,
-        virtual: Boolean(raw.IsVirtualItem) || raw.LocationType === 'Virtual',
-        seriesId: id(raw.SeriesId), seriesName: raw.SeriesName || '', seasonId: id(raw.SeasonId),
+        favorite: user.IsFavorite === true, played: user.Played === true, playCount: number(user.PlayCount),
+        datePlayed: text(user.LastPlayedDate), dateCreated: text(raw.DateCreated),
+        dateUpdated: text(raw.DateLastContentAdded), premiereDate: text(raw.PremiereDate), endDate: text(raw.EndDate),
+        status: text(raw.Status), childCount: number(raw.ChildCount) || number(raw.RecursiveItemCount),
+        virtual: raw.IsVirtualItem === true || raw.LocationType === 'Virtual',
+        seriesId: id(raw.SeriesId), seriesName: text(raw.SeriesName), seasonId: id(raw.SeasonId),
         // Season 0 holds specials; keep it rather than reading it as missing.
         season: Number.isInteger(raw.ParentIndexNumber) ? raw.ParentIndexNumber : undefined,
         episode: Number.isInteger(raw.IndexNumber) ? raw.IndexNumber : undefined,
-        album: raw.Album || '', albumId: id(raw.AlbumId), albumArtist: raw.AlbumArtist || '',
-        posterTag: images.Primary || '', logoTag: images.Logo || '', bannerTag: images.Banner || '',
-        thumbTag: images.Thumb || (features.artworkOwners && id(raw.ParentThumbItemId) ? raw.ParentThumbImageTag : '') || '',
-        thumbItemId: images.Thumb || !features.artworkOwners ? undefined : id(raw.ParentThumbItemId),
-        backdropTag: (raw.BackdropImageTags || [])[0]
-            || (features.artworkOwners && id(raw.ParentBackdropItemId) ? (raw.ParentBackdropImageTags || [])[0] : '') || '',
-        backdropItemId: (raw.BackdropImageTags || [])[0] || !features.artworkOwners ? undefined : id(raw.ParentBackdropItemId),
-        seriesPosterTag: raw.SeriesPrimaryImageTag || '', albumPosterTag: raw.AlbumPrimaryImageTag || '',
-        genres: raw.Genres || [], tags: raw.Tags || [], studios: (raw.Studios || []).map(s => s.Name),
-        officialRating: raw.OfficialRating || '', communityRating: raw.CommunityRating || 0,
-        criticRating: raw.CriticRating || 0, externalIds: raw.ProviderIds || {}
+        album: text(raw.Album), albumId: id(raw.AlbumId), albumArtist: text(raw.AlbumArtist),
+        posterTag: text(images.Primary), logoTag: text(images.Logo), bannerTag: text(images.Banner),
+        thumbTag: text(images.Thumb) || (features.artworkOwners && id(raw.ParentThumbItemId) ? text(raw.ParentThumbImageTag) : ''),
+        thumbItemId: text(images.Thumb) || !features.artworkOwners ? undefined : id(raw.ParentThumbItemId),
+        backdropTag: text(backdrops[0])
+            || (features.artworkOwners && id(raw.ParentBackdropItemId) ? text(array(raw.ParentBackdropImageTags)[0]) : ''),
+        backdropItemId: text(backdrops[0]) || !features.artworkOwners ? undefined : id(raw.ParentBackdropItemId),
+        seriesPosterTag: text(raw.SeriesPrimaryImageTag), albumPosterTag: text(raw.AlbumPrimaryImageTag),
+        genres: array(raw.Genres).filter(genre => typeof genre === 'string'),
+        tags: array(raw.Tags).filter(tag => typeof tag === 'string'),
+        studios: array(raw.Studios).map(studio => studio && text(studio.Name)).filter(Boolean),
+        officialRating: text(raw.OfficialRating), communityRating: number(raw.CommunityRating),
+        criticRating: number(raw.CriticRating), externalIds: object(raw.ProviderIds) ? raw.ProviderIds : {}
     };
-    if (raw.People)
-        result.people = raw.People.filter(p => id(p.Id)).map(p => ({
-            id: p.Id, name: p.Name || '', type: p.Type || '', role: p.Role || '', imageTag: p.PrimaryImageTag || ''
+    if (Array.isArray(raw.People))
+        result.people = raw.People.filter(p => p && id(p.Id)).map(p => ({
+            id: p.Id, name: text(p.Name), type: text(p.Type), role: text(p.Role), imageTag: text(p.PrimaryImageTag)
         }));
-    if (raw.MediaSources)
-        result.variants = raw.MediaSources.map(variant);
-    if (raw.ExternalUrls)
-        result.links = raw.ExternalUrls.map(link => ({ name: link.Name || '', url: link.Url || '' }));
+    if (Array.isArray(raw.MediaSources))
+        result.variants = mediaSources(raw.MediaSources).map(variant);
+    if (Array.isArray(raw.ExternalUrls))
+        result.links = raw.ExternalUrls.filter(link => link && typeof link.Url === 'string'
+            && /^https?:\/\/[^/?#@\s\\]+(?:[/?#]|$)/i.test(link.Url) && !/[\s\\]/.test(link.Url))
+            .map(link => ({ name: text(link.Name), url: link.Url }));
     return result;
 }
 
-export function page(result, start, limit, features = {}) {
-    const rows = Array.isArray(result) ? result : result.Items || [];
-    const total = Number.isSafeInteger(result.TotalRecordCount) ? result.TotalRecordCount : null;
-    const exhausted = rows.length === 0 || (total !== null ? start + rows.length >= total : rows.length < limit);
-    return { items: rows.filter(row => id(row.Id)).map(row => item(row, features)), total: total,
-        exhausted: exhausted, cursor: exhausted ? null : String(start + rows.length) };
+export function page(result, start, limit, features = {}, positional = false) {
+    const rows = Array.isArray(result) ? result : array(result && result.Items);
+    const end = start + rows.length;
+    const count = result && result.TotalRecordCount;
+    const total = Number.isSafeInteger(count) && count >= (rows.length ? end : 0) ? count : null;
+    const exhausted = rows.length === 0 || !Number.isSafeInteger(end) || (total !== null ? end >= total : rows.length < limit);
+    const items = rows.filter(row => row && id(row.Id)).map(row => item(row, features));
+    const page = { items: items, total: total, exhausted: exhausted, cursor: exhausted ? null : String(end) };
+    if (positional)
+        page.seekable = total !== null && items.length === rows.length && (rows.length > 0 || start >= total);
+    return page;
 }
 
 // The widths the server made previews at, nearest to what the player draws.
 export function trickplay(raw, variantId, server, headers) {
-    const all = raw && raw.Trickplay && variantId ? raw.Trickplay[variantId] : null;
-    if (!all || !raw.Id)
+    const maps = raw && raw.Trickplay;
+    const all = object(maps) && id(variantId) && Object.prototype.hasOwnProperty.call(maps, variantId) ? maps[variantId] : null;
+    if (!object(all) || !id(raw.Id))
         return undefined;
     const widths = Object.values(all).filter(info => info && ['Width', 'Height', 'TileWidth', 'TileHeight',
-        'ThumbnailCount', 'Interval'].every(key => Number.isSafeInteger(info[key]) && info[key] > 0))
+        'ThumbnailCount', 'Interval'].every(key => Number.isInteger(info[key]) && info[key] > 0 && info[key] <= 2147483647)
+        // Match the native preview loader's texture bounds before choosing a width.
+        && info.Width * info.Height <= 1024 * 1024
+        && info.Width * info.TileWidth <= 16384 && info.Height * info.TileHeight <= 16384)
         .sort((a, b) => Math.abs(a.Width - 320) - Math.abs(b.Width - 320));
     const best = widths[0];
     return best ? { width: best.Width, height: best.Height, columns: best.TileWidth, rows: best.TileHeight,
@@ -126,9 +157,16 @@ export function trickplay(raw, variantId, server, headers) {
             + '/{index}.jpg?MediaSourceId=' + encodeURIComponent(variantId), headers: headers } : undefined;
 }
 
-const segmentTypes = { Intro: 'Intro', Outro: 'Outro', Recap: 'Recap', Preview: 'Preview', Commercial: 'Commercial' };
+const segmentTypes = ['Intro', 'Outro', 'Recap', 'Preview', 'Commercial'];
 export function segments(result) {
-    return (result.Items || []).filter(s => segmentTypes[s.Type]).map(s => ({
-        type: segmentTypes[s.Type], startTicks: ticks(s.StartTicks) || '0', endTicks: ticks(s.EndTicks) || '0'
-    }));
+    const markers = [];
+    for (const row of array(result && result.Items)) {
+        if (!row || !segmentTypes.includes(row.Type))
+            continue;
+        const start = ticks(row.StartTicks);
+        const end = ticks(row.EndTicks);
+        if (start !== undefined && end !== undefined && (start.length < end.length || start.length === end.length && start < end))
+            markers.push({ type: row.Type, startTicks: start, endTicks: end });
+    }
+    return markers;
 }

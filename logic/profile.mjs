@@ -1,23 +1,31 @@
 // SPDX-License-Identifier: MPL-2.0
 // The DeviceProfile Jellyfin negotiates playback against, built from what
 // Spool reports this device decodes and the ceiling the viewer chose.
+import { array } from './items.mjs';
 
 const hlsPreference = ['hevc', 'h264', 'av1', 'vp9'];
 const subtitleFormats = ['srt', 'ass', 'ssa', 'vtt', 'pgssub', 'dvdsub'];
+const ceiling = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
+const videoCodecs = context => array(context.videoCodecs).filter(codec => typeof codec === 'string')
+    .map(codec => codec.trim().toLowerCase()).filter(codec => /^[a-z0-9_]+$/.test(codec));
+
+export function canDecodeVideo(context, codec) {
+    return !context.restrictVideoCodecs || typeof codec === 'string' && videoCodecs(context).includes(codec.trim().toLowerCase());
+}
 
 export function maxBitrate(context, inLocalNetwork) {
-    return context.maxBitrate || (context.unlimitedLocalNetwork && inLocalNetwork ? 1000000000 : 0)
-        || context.preferredMaxBitrate || context.measuredBitrate || 120000000;
+    return Math.min(ceiling(context.maxBitrate) || (context.unlimitedLocalNetwork && inLocalNetwork ? 1000000000 : 0)
+        || ceiling(context.preferredMaxBitrate) || ceiling(context.measuredBitrate) || 120000000, 1000000000);
 }
 
 export function maxHeight(context) {
-    return context.maxHeight || context.preferredMaxHeight || 0;
+    return ceiling(context.maxHeight) || ceiling(context.preferredMaxHeight);
 }
 
 export function deviceProfile(context, inLocalNetwork) {
-    const bitrate = Math.min(maxBitrate(context, inLocalNetwork), 1000000000);
+    const bitrate = maxBitrate(context, inLocalNetwork);
     const height = maxHeight(context);
-    const codecs = (context.videoCodecs || []).map(c => String(c).trim().toLowerCase()).filter(Boolean);
+    const codecs = videoCodecs(context);
     const restrict = Boolean(context.restrictVideoCodecs);
     // mpv decodes every audio format itself, so audio never forces a transcode.
     const directPlay = [{ Type: 'Audio' }];
@@ -49,12 +57,15 @@ export function deviceProfile(context, inLocalNetwork) {
     };
 }
 
-export function canCopySource(source, context, inLocalNetwork) {
+export function canCopySource(source, tracks, context, inLocalNetwork) {
     if (source.Bitrate > maxBitrate(context, inLocalNetwork))
         return false;
     const height = maxHeight(context);
-    const codecs = (context.videoCodecs || []).map(c => String(c).trim().toLowerCase());
-    return (source.MediaStreams || []).filter(s => s.Type === 'Video').every(video =>
-        (!height || (video.Height > 0 && video.Height <= height))
-        && (!context.restrictVideoCodecs || codecs.indexOf(String(video.Codec || '').toLowerCase()) >= 0));
+    if (!height && !context.restrictVideoCodecs)
+        return true;
+    const video = tracks.filter(track => track.Type === 'Video');
+    if (!video.length)
+        return tracks.some(track => track.Type === 'Audio');
+    return video.every(track => (!height || Number.isSafeInteger(track.Height) && track.Height > 0 && track.Height <= height)
+        && canDecodeVideo(context, track.Codec));
 }

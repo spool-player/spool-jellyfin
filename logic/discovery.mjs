@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { safePath } from './urls.mjs';
 
 function ipv4(host) {
     return /^\d+\.\d+\.\d+\.\d+$/.test(host) && host.split('.').every(part =>
@@ -30,6 +31,8 @@ function parse(input) {
             && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
     if ((!literal && (!dns || /^[\d.]+$/.test(host)))
         || (parts[3] && (Number(parts[3].slice(1)) < 1 || Number(parts[3].slice(1)) > 65535)))
+        throw new Error('invalid_server');
+    if (!safePath(parts[4] || ''))
         throw new Error('invalid_server');
     return { scheme: parts[1].toLowerCase(), host: host, port: parts[3] || '', path: parts[4] || '',
         explicit: explicit, literal: literal };

@@ -15,6 +15,7 @@ export function downloadContracts() {
     let parts = [];
     let urlMode = 'http';
     let session = 0;
+    let cleanupStatus = 200;
     const file = id => ({ Id: id, Name: id, Protocol: 'File', VideoType: 'VideoFile', Container: 'mkv',
         RunTimeTicks: 100000000, Size: 6000000, MediaStreams: [{ Type: 'Video', Width: 1920, Height: 1080 }] });
     let sources = [file('extended'), file('theatrical')];
@@ -28,7 +29,8 @@ export function downloadContracts() {
         if (path === '/Users/u') result = { Policy: policy };
         else if (path === '/Users/u/Items/film') result = { Id: 'film', MediaType: 'Video', MediaSources: sources };
         else if (/^\/Videos\/[^/]+\/AdditionalParts$/.test(path)) result = { Items: parts };
-        else if (path === '/Videos/ActiveEncodings') result = {};
+        else if (path === '/Videos/ActiveEncodings')
+            return Promise.resolve({ status: cleanupStatus, body: '' });
         else if (path === '/Items/film/PlaybackInfo') {
             const playSession = 'download-' + ++session;
             check(body.MediaSourceId === 'theatrical' && body.EnableDirectPlay === false && body.EnableDirectStream === false
@@ -43,17 +45,21 @@ export function downloadContracts() {
                 'quality ceilings include width so server bitrate presets cannot discard the requested height');
             const url = '/Videos/film/' + (urlMode === 'hls' ? 'master.m3u8' : 'stream.mp4')
                 + '?MediaSourceId=theatrical&PlaySessionId=' + playSession + '&VideoCodec='
-                + (urlMode === 'copy' ? 'copy' : 'h264') + '&AudioCodec=aac&ApiKey=secret-token&api_key=secret-token&Static=false';
-            result = { PlaySessionId: playSession, MediaSources: [{ Id: 'theatrical', SupportsTranscoding: true,
-                TranscodingUrl: urlMode === 'cross-origin' ? 'https://evil.example' + url : url }] };
+                + (urlMode === 'copy' ? '%63opy' : 'h264') + '&AudioCodec=aac&ApiKey=secret-token&api_key=secret-token'
+                + '&X%2DEmby%2DToken=secret-token&Secret=private-secret&Tag=hello+world&Static=' + (urlMode === 'static' ? 'TrUe' : 'false')
+                + (urlMode === 'duplicate' ? '&AudioCodec=aac' : urlMode === 'malformed' ? '&Ignored=%ZZ' : '');
+            result = { PlaySessionId: urlMode === 'bad-session' ? '..' : playSession,
+                MediaSources: urlMode === 'missing-source' ? null : [null, { Id: 'theatrical', SupportsTranscoding: true,
+                    TranscodingUrl: urlMode === 'cross-origin' ? 'https://evil.example' + url : url }] };
         } else throw new Error('unexpected_request:' + path);
         return Promise.resolve({ status: 200, body: JSON.stringify(result) });
     } };
     const source = createSource({ server: base, userId: 'u', token: 'secret-token' }, host);
     const args = { itemId: 'film', mode: 'transcoded', variantId: 'theatrical', maxBitrate: 3000000, maxHeight: 720 };
     let first;
+    sources = [null, { Name: 'Missing identity' }, ...sources];
     return source.download({ itemId: 'film', mode: 'original' }, host).then(result => {
-        check(result.pick.variants.length === 2 && session === 0, 'ambiguous editions require provider picker before encoding');
+        check(result.pick.variants.length === 2 && session === 0, 'only identified editions go into the picker before encoding');
         return source.download({ itemId: 'film', mode: 'original', variantId: 'theatrical' }, host);
     }).then(result => {
         check(result.url.indexOf('static=true') >= 0 && result.url.indexOf('MediaSourceId=theatrical') >= 0
@@ -62,7 +68,8 @@ export function downloadContracts() {
         return source.download(args, host);
     }).then(result => {
         first = result;
-        check(result.url.indexOf('/stream.mp4?') > 0 && result.url.indexOf('secret-token') < 0 && result.container === 'mp4'
+        check(result.url.indexOf('/stream.mp4?') > 0 && !result.url.includes('secret-token') && !result.url.includes('private-secret')
+            && result.container === 'mp4' && result.url.includes('tag=hello%20world')
             && result.headers.Authorization.indexOf('secret-token') >= 0 && !result.size,
             'finite encoded plan uses header credentials and no invented byte size');
         return source.download(args, host);
@@ -80,9 +87,18 @@ export function downloadContracts() {
     }).then(() => fails(() => source.download(Object.assign({}, args, { variantId: 'missing' }), host), 'selected_variant_unavailable'))
         .then(() => {
             let sequence = Promise.resolve();
-            for (const mode of ['hls', 'copy', 'cross-origin']) {
-                sequence = sequence.then(() => { urlMode = mode; return fails(() => source.download(args, host),
-                    mode === 'cross-origin' ? 'cross_origin_stream' : 'download_transcode_unavailable'); });
+            for (const mode of ['hls', 'copy', 'cross-origin', 'static', 'duplicate', 'malformed', 'missing-source', 'bad-session']) {
+                sequence = sequence.then(() => {
+                    urlMode = mode;
+                    cleanupStatus = mode === 'missing-source' ? 503 : 200;
+                    return fails(() => source.download(args, host),
+                        mode === 'cross-origin' ? 'cross_origin_stream' : 'download_transcode_unavailable');
+                }).then(() => {
+                    const call = calls[calls.length - 1];
+                    check(mode === 'bad-session' ? call.path === '/Items/film/PlaybackInfo'
+                        : call.path === '/Videos/ActiveEncodings' && call.url.includes('PlaySessionId=download-' + session),
+                    'rejected negotiated output cleans up only its valid session, even if cleanup itself fails');
+                });
             }
             return sequence;
         }).then(() => {
@@ -93,6 +109,12 @@ export function downloadContracts() {
             parts = [];
             sources = [Object.assign(file('theatrical'), { RequiresOpening: true })];
             return fails(() => source.download(args, host), 'download_requires_single_file');
+        }).then(() => {
+            sources = [Object.assign(file('theatrical'), { RunTimeTicks: '1e7' })];
+            return fails(() => source.download(args, host), 'download_requires_single_file');
+        }).then(() => {
+            sources = [Object.assign(file('theatrical'), { MediaStreams: [null, { Type: 'Video', Width: '1920', Height: 1080 }] })];
+            return fails(() => source.download(args, host), 'download_quality_unavailable');
         }).then(() => {
             sources = [file('theatrical')];
             policy.EnableContentDownloading = false;

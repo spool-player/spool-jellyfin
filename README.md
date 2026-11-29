@@ -43,6 +43,7 @@ Changes already accepted by the server are not rolled back by closing.
 
 Playback and protected trickplay sheets use the owning account's full
 `Authorization: MediaBrowser …` header, including the saved device identity.
+Negotiated playback URLs stay on the account origin and omit query credentials.
 Sidecar subtitles and tracks negotiated for external delivery carry their own
 selected-edition URL and reuse those playback headers. Relative URLs preserve
 the configured server base path; foreign or malformed subtitle URLs are omitted
@@ -63,6 +64,8 @@ does not make its preview-only item request, and remote snapshots omit both the
 field and descriptor. Chapters, media sources, tracks, artwork and skip markers
 remain available. Remote metadata caches distinguish the preference, so turning
 previews back on can load the selected edition's sheets.
+Spool reads chapters from the media stream. Jellyfin's preview endpoint provides
+sprite sheets.
 
 ## Local downloads
 
@@ -256,7 +259,11 @@ python3 sdk/spool-provider.py validate "dist/spool.jellyfin-$VERSION.szo"
 
 `tests/contract.mjs` runs the provider against a scripted server in Qt's JS engine, the one Spool uses.
 Catalogue pagination terminates on empty backend pages even with a stale positive total;
-nonempty pages advance by the raw row count before invalid IDs are filtered.
+nonempty pages advance by the raw row count before invalid IDs are filtered. Contradictory
+totals and missing row positions disable seeking for that page. Playback contracts exercise partial source and track
+metadata, same-edition delivery fallback, protected subtitle URLs, and exact intro, credits,
+resume, and progress ticks. Transport fixtures check stable error codes and credential-free
+diagnostics for HTTP failures, malformed responses, and timeouts.
 Download contracts cover ambiguous/selected editions, HTTP encoding quality,
 separate cleanup sessions, HLS/copy/foreign-origin rejection, permissions and
 non-finite/multipart rejection. Preview contracts cover disabled metadata and
@@ -268,6 +275,8 @@ with `ffprobe` on PATH. The private JSON contains `server`, `userId` and `token`
 the tool never prints credentials or URLs. It transfers both modes, checks complete
 media and original byte size, verifies H.264/AAC at the requested height, and releases
 the generated encoding even when a transfer/probe fails.
+Run `python3 tests/download-smoke.py` with Node.js and FFmpeg to exercise the same
+tool against generated media on loopback.
 To try a checkout in Spool without releasing it, configure Spool with
 `-DSPOOL_PROVIDER_OVERRIDES=spool.jellyfin=/path/to/spool-jellyfin`.
 
