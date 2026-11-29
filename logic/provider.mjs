@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Jellyfin for Spool: one source per signed-in user.
 
-import { collectionTypes, detailFields, fields, item as mapItem, page as mapPage, segments, stream, time, trickplay } from './items.mjs';
-import { canCopySource, deviceProfile, maxBitrate } from './profile.mjs';
+import { array, collectionTypes, detailFields, fields, hasStreamIndex, id, item as mapItem, mediaSources,
+    mediaStreams, object, page as mapPage, segments, stream, ticks, time, trickplay } from './items.mjs';
+import { canCopySource, canDecodeVideo, deviceProfile, maxBitrate } from './profile.mjs';
 import { connect } from './events.mjs';
 import { discoveryAddress, normalizeServer, serverCandidates } from './discovery.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
@@ -10,6 +11,7 @@ import { createCatalogue } from './catalogue.mjs';
 import { createSettings } from './settings.mjs';
 import { createRemote } from './remote.mjs';
 import { createDownloads } from './downloads.mjs';
+import { mediaHref, mediaUrl } from './urls.mjs';
 
 const remoteCommands = ['MoveUp', 'MoveDown', 'MoveLeft', 'MoveRight', 'PageUp', 'PageDown', 'PreviousLetter',
     'NextLetter', 'Select', 'Back', 'SendKey', 'SendString', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute',
@@ -24,9 +26,37 @@ const browseFilters = ['filters', 'genres', 'officialRatings', 'tags', 'years', 
     'videoTypes', 'includeItemTypes', 'isHd', 'is4K', 'is3D', 'hasSubtitles', 'hasTrailer', 'hasSpecialFeature',
     'hasThemeSong', 'hasThemeVideo', 'isMissing', 'isUnaired'];
 const pipeLists = ['genres', 'officialRatings', 'tags', 'studioIds'];
+const audioIndex = value => Number.isInteger(value) && value >= 0 && value <= 2147483647 ? value : undefined;
+const subtitleIndex = value => value === -1 ? -1 : audioIndex(value);
+
+// PlaybackInfo is the authority for the selected edition, not catalogue details.
+function playbackMetadata(media, tracks, direct) {
+    const integer = (value, max) => typeof value === 'number' && Number.isInteger(value)
+        && value >= 0 && value <= max ? value : undefined;
+    const positive = value => {
+        if (typeof value === 'number')
+            return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+        const digits = ticks(value);
+        return digits === '0' ? undefined : digits;
+    };
+    const video = tracks.find(s => s.Type === 'Video') || {};
+    const bitrate = integer(media.Bitrate, 1e12) || undefined;
+    const width = integer(video.Width, 2147483647);
+    const height = integer(video.Height, 2147483647);
+    const sizeBytes = positive(media.Size);
+    const runtimeTicks = positive(media.RunTimeTicks);
+    const source = bitrate !== undefined || width !== undefined || height !== undefined
+        || sizeBytes !== undefined || runtimeTicks !== undefined
+        ? { bitrate: bitrate === undefined ? 0 : bitrate, width: width === undefined ? 0 : width,
+            height: height === undefined ? 0 : height, sizeBytes: sizeBytes, runtimeTicks: runtimeTicks } : undefined;
+    // Negotiated URLs and quality ceilings do not describe actual output bytes.
+    const delivery = direct && (bitrate !== undefined || sizeBytes !== undefined || runtimeTicks !== undefined)
+        ? { bitrate: bitrate, sizeBytes: sizeBytes, runtimeTicks: runtimeTicks } : undefined;
+    return { source: source, delivery: delivery };
+}
 
 function quoted(value) {
-    return String(value || '').replace(/["\\\r\n]/g, '');
+    return String(value || '').replace(/["\\\u0000-\u001f\u007f]/g, '');
 }
 
 function query(values) {
@@ -38,35 +68,15 @@ function query(values) {
 // extract an embedded track or return a sidecar; neither is inside the video
 // file. Never send those headers to a foreign subtitle origin.
 function subtitleUrl(value, server) {
-    if (typeof value !== 'string' || !value || /[\u0000-\u0020\u007f\\#]/.test(value))
-        return undefined;
-    const origin = url => {
-        const match = /^(https?):\/\/([^/?#]+)(?:[/?]|$)/i.exec(url);
-        if (!match)
-            return undefined;
-        const scheme = match[1].toLowerCase();
-        return scheme + '://' + match[2].toLowerCase().replace(scheme === 'https' ? /:443$/ : /:80$/, '');
-    };
-    const absolute = origin(value);
-    if (absolute ? absolute !== origin(server) : /^\/\/|^[a-z][a-z0-9+.-]*:/i.test(value))
-        return undefined;
-    const url = absolute ? value : server + '/' + value.replace(/^\/+/, '');
-    const separator = url.indexOf('?');
-    if (separator < 0)
-        return url;
     try {
-        const parameters = url.slice(separator + 1).split('&').filter(pair => {
-            const key = decodeURIComponent(pair.split('=')[0]).toLowerCase();
-            return ['api_key', 'apikey', 'access_token', 'token'].indexOf(key) < 0;
-        }).join('&');
-        return url.slice(0, separator) + (parameters ? '?' + parameters : '');
+        return mediaHref(mediaUrl(value, server));
     } catch (error) {
         return undefined;
     }
 }
 
 function segment(value) {
-    if (typeof value !== 'string' || !value)
+    if (!id(value))
         throw new Error('missing_id');
     return encodeURIComponent(value);
 }
@@ -78,19 +88,27 @@ function start(args) {
             throw new Error('invalid_cursor');
         return args.offset;
     }
-    const cursor = args.cursor ? String(args.cursor) : '0';
-    if (!/^\d+$/.test(cursor))
+    const cursor = args.cursor === undefined || args.cursor === null || args.cursor === '' ? '0' : String(args.cursor);
+    if (!/^\d+$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))
         throw new Error('invalid_cursor');
     return Number(cursor);
 }
 
 export { normalizeServer };
 
+const transportErrors = ['network_error', 'operation_timeout', 'request_denied', 'method_denied',
+    'request_limit', 'response_limit', 'header_denied', 'unsupported_capability', 'action_cancelled', 'cancelled'];
+
+function transportError(error) {
+    const message = typeof error === 'string' ? error : error && error.message;
+    return new Error(transportErrors.includes(message) ? message : 'network_error');
+}
+
 export function createSource(configuration, sourceHost) {
     const server = configuration.server ? normalizeServer(configuration.server) : '';
     const device = sourceHost.device || {};
-    let token = configuration.token || '';
-    let userId = configuration.userId || '';
+    const token = configuration.token || '';
+    const userId = configuration.userId || '';
 
     const declared = ["search", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "groupPlayback", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets"];
     const capabilities = {};
@@ -101,7 +119,7 @@ export function createSource(configuration, sourceHost) {
     Object.freeze(capabilities);
     const features = Object.freeze({ artworkOwners: capabilities['artworkOwners'] === true });
     const item = raw => mapItem(raw, features);
-    const page = (result, first, limit) => mapPage(result, first, limit, features);
+    const page = (result, first, limit, positional) => mapPage(result, first, limit, features, positional);
     const userPath = path => '/Users/' + segment(userId) + path;
 
     const catalogue = createCatalogue({ request, list, userPath, segment, capabilities, userId });
@@ -119,46 +137,62 @@ export function createSource(configuration, sourceHost) {
 
     function playbackStream(raw) {
         const result = stream(raw);
-        if (raw.Type === 'Subtitle' && (raw.IsExternal || raw.DeliveryMethod === 'External')) {
-            result.external = true;
+        if (raw.Type === 'Subtitle' && result.external)
             result.url = subtitleUrl(raw.DeliveryUrl, server);
-        }
         return result;
     }
 
     // `base` lets sign-in talk to a server before the account exists.
     function request(host, method, path, parameters, body, base) {
         const suffix = query(parameters || {});
-        return host.http((base || server) + path + (suffix ? '?' + suffix : ''), {
+        const options = {
             method: method,
             headers: { Authorization: authorization(base ? '' : undefined), 'Content-Type': 'application/json',
                 Accept: 'application/json' },
             body: body === undefined ? '' : wireJson(body)
-        }).then(response => {
+        };
+        let pending;
+        try {
+            pending = host.http((base || server) + path + (suffix ? '?' + suffix : ''), options);
+        } catch (error) {
+            return Promise.reject(transportError(error));
+        }
+        return Promise.resolve(pending).then(response => {
+            if (!response || !Number.isInteger(response.status) || response.status < 100 || response.status > 599)
+                throw new Error('network_error');
             if (response.status < 200 || response.status >= 300) {
                 if (response.status === 401 || response.status === 403)
                     catalogue.invalidate();
                 host.log('warn', 'Jellyfin request rejected', { status: response.status, method: method });
                 throw new Error('http_' + response.status);
             }
-            return response.body ? JSON.parse(response.body) : {};
-        });
+            if (response.body === '' || response.body === undefined)
+                return {};
+            try {
+                if (typeof response.body !== 'string')
+                    throw new Error('invalid_response');
+                const decoded = JSON.parse(response.body);
+                return decoded === null ? {} : decoded;
+            } catch (error) {
+                throw new Error('invalid_response');
+            }
+        }, error => { throw transportError(error); });
     }
 
-    function list(host, path, args, parameters) {
+    function list(host, path, args, parameters, positional) {
         const first = start(args);
-        const limit = Math.min(Math.max(args.limit || 72, 1), 100);
+        const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit || 72 : 72, 1), 100);
         const values = Object.assign({ UserId: userId, Fields: fields, EnableImageTypes: 'Primary,Backdrop,Logo,Thumb',
             ImageTypeLimit: 1, EnableUserData: true }, parameters || {}, { StartIndex: first, Limit: limit });
-        return request(host, 'GET', path, values).then(result => page(result, first, limit));
+        return request(host, 'GET', path, values).then(result => page(result, first, limit, positional));
     }
 
     function signIn(host, base, path, body) {
         return request(host, 'POST', path, {}, body, base).then(result => {
-            if (!result.AccessToken || !result.User || !result.User.Id)
+            if (typeof result.AccessToken !== 'string' || !result.AccessToken || !result.User || !id(result.User.Id))
                 throw new Error('invalid_credentials');
             return request(host, 'GET', '/System/Info/Public', {}, undefined, base).then(info => {
-                const serverId = result.ServerId || info.Id || base;
+                const serverId = id(result.ServerId) || id(info.Id) || base;
                 const saved = configuration.setupAccount;
                 if (configuration.setupContext && configuration.setupContext.purpose === 'reconnect'
                     && (!saved || saved.userId !== result.User.Id || (saved.serverId || saved.server) !== serverId))
@@ -182,11 +216,9 @@ export function createSource(configuration, sourceHost) {
         disconnect = connect(sourceHost, socketUrl, { Authorization: authorization() }, catalogue.invalidate,
             capabilities['remoteTargets'] === true);
         // Tell the server what this client can be asked to do.
-        sourceHost.http(server + '/Sessions/Capabilities/Full', {
-            method: 'POST',
-            headers: { Authorization: authorization(), 'Content-Type': 'application/json' },
-            body: JSON.stringify({ PlayableMediaTypes: ['Video', 'Audio'], SupportedCommands: remoteCommands,
-                SupportsMediaControl: true, SupportsPersistentIdentifier: true })
+        request(sourceHost, 'POST', '/Sessions/Capabilities/Full', {}, {
+            PlayableMediaTypes: ['Video', 'Audio'], SupportedCommands: remoteCommands,
+            SupportsMediaControl: true, SupportsPersistentIdentifier: true
         }).then(() => {}, () => {});
     }
 
@@ -215,26 +247,27 @@ export function createSource(configuration, sourceHost) {
         }),
         discover: (args, host) => host.discover({ port: 7359, message: 'who is JellyfinServer?', timeout: 1500 })
             .then(replies => {
-                const servers = {};
-                for (const reply of replies) {
+                const servers = new Map();
+                for (const reply of array(replies)) {
                     try {
                         const info = JSON.parse(reply.text);
-                        if (info.Id && info.Address)
-                            servers[info.Id] = { id: info.Id, name: info.Name || info.Address,
-                                address: discoveryAddress(info.Address, reply.address) };
+                        if (id(info.Id) && typeof info.Address === 'string')
+                            servers.set(info.Id, { id: info.Id, name: info.Name || info.Address,
+                                address: discoveryAddress(info.Address, reply.address) });
                     } catch (error) {}
                 }
-                return { servers: Object.values(servers) };
+                return { servers: Array.from(servers.values()) };
             }),
         serverCandidates: args => ({ servers: serverCandidates(args.server) }),
         probe: (args, host) => {
             const base = normalizeServer(args.server);
             return request(host, 'GET', '/System/Info/Public', {}, undefined, base).then(info => {
-                if (!info.Id)
+                if (!id(info.Id))
                     throw new Error('not_jellyfin');
                 const users = request(host, 'GET', '/Users/Public', {}, undefined, base)
-                    .then(rows => (Array.isArray(rows) ? rows : []).map(u => ({ id: u.Id, name: u.Name,
-                        image: u.PrimaryImageTag ? base + '/Users/' + u.Id + '/Images/Primary?tag=' + u.PrimaryImageTag + '&maxWidth=160' : '',
+                    .then(rows => array(rows).filter(u => u && id(u.Id)).map(u => ({ id: u.Id, name: u.Name || '',
+                        image: typeof u.PrimaryImageTag === 'string' && u.PrimaryImageTag
+                            ? base + '/Users/' + segment(u.Id) + '/Images/Primary?' + query({ tag: u.PrimaryImageTag, maxWidth: 160 }) : '',
                         hasPassword: u.HasPassword !== false })), () => []);
                 const quickConnect = request(host, 'GET', '/QuickConnect/Enabled', {}, undefined, base)
                     .then(enabled => ({ quickConnectEnabled: enabled === true, quickConnectAvailable: typeof enabled === 'boolean' }),
@@ -250,12 +283,16 @@ export function createSource(configuration, sourceHost) {
         quickConnectStart: (args, host) => {
             const base = normalizeServer(args.server);
             return request(host, 'POST', '/QuickConnect/Initiate', {}, undefined, base)
-                .then(result => ({ code: result.Code, secret: result.Secret }));
+                .then(result => {
+                    if (typeof result.Code !== 'string' || !result.Code || typeof result.Secret !== 'string' || !result.Secret)
+                        throw new Error('invalid_response');
+                    return { code: result.Code, secret: result.Secret };
+                });
         },
         quickConnectPoll: (args, host) => {
             const base = normalizeServer(args.server);
             return request(host, 'GET', '/QuickConnect/Connect', { Secret: args.secret }, undefined, base).then(result => {
-                if (!result.Authenticated)
+                if (result.Authenticated !== true)
                     return { authenticated: false };
                 return signIn(host, base, '/Users/AuthenticateWithQuickConnect', { Secret: args.secret })
                     .then(account => ({ authenticated: true, account: account }));
@@ -263,7 +300,7 @@ export function createSource(configuration, sourceHost) {
         },
 
         libraries: (args, host) => request(host, 'GET', userPath('/Views')).then(result => ({
-            items: (result.Items || []).map(row => ({ id: row.Id, title: row.Name || '',
+            items: array(result.Items).filter(row => row && id(row.Id)).map(row => ({ id: row.Id, title: row.Name || '',
                 collectionType: row.CollectionType || '', posterTag: (row.ImageTags || {}).Primary || '' }))
         })),
         browse: (args, host) => {
@@ -283,9 +320,12 @@ export function createSource(configuration, sourceHost) {
             else if (filters.alphabet)
                 parameters.NameStartsWith = filters.alphabet;
             // Items are positional: Spool may fetch only the rows on screen.
-            return list(host, '/Items', args, parameters).then(p => Object.assign(p, { seekable: p.total !== null }));
+            return list(host, '/Items', args, parameters, true);
         },
-        items: (args, host) => list(host, '/Items', args, { Ids: (args.ids || []).join(',') }),
+        items: (args, host) => {
+            const ids = array(args.ids).filter(value => id(value) && !value.includes(','));
+            return ids.length ? list(host, '/Items', args, { Ids: ids.join(',') }) : Promise.resolve(page([], 0, 1));
+        },
         search: catalogue.search,
         suggestions: catalogue.suggestions,
         itemActions: catalogue.itemActions,
@@ -308,9 +348,12 @@ export function createSource(configuration, sourceHost) {
         resume: (args, host) => list(host, userPath('/Items/Resume'), args, { MediaTypes: 'Video' }),
         nextUp: (args, host) => list(host, '/Shows/NextUp', args),
         latest: (args, host) => {
-            const limit = Math.min(Math.max(args.limit || 24, 1), 100);
+            const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit || 24 : 24, 1), 100);
             return request(host, 'GET', userPath('/Items/Latest'), { ParentId: args.parentId, Limit: limit,
-                Fields: fields, EnableUserData: true }).then(rows => page(rows, 0, limit + 1));
+                Fields: fields, EnableUserData: true }).then(rows => {
+                const result = page(rows, 0, limit);
+                return { items: result.items.slice(0, limit), total: result.total, cursor: null, exhausted: true };
+            });
         },
         similar: (args, host) => list(host, '/Items/' + segment(args.itemId) + '/Similar', args),
         relatedMedia: (args, host) => list(host,
@@ -319,8 +362,8 @@ export function createSource(configuration, sourceHost) {
             SortBy: 'PremiereDate,ProductionYear,SortName', SortOrder: 'Descending' }),
         filterOptions: (args, host) => request(host, 'GET', '/Items/Filters', { UserId: userId, ParentId: args.parentId,
             IncludeItemTypes: collectionTypes[args.collectionType] }).then(result => ({
-            genres: result.Genres || [], years: result.Years || [], officialRatings: result.OfficialRatings || [],
-            tags: result.Tags || []
+            genres: array(result.Genres), years: array(result.Years), officialRatings: array(result.OfficialRatings),
+            tags: array(result.Tags)
         })),
         speedTest: (args, host) => {
             if (capabilities['speedTest'] !== true)
@@ -334,6 +377,9 @@ export function createSource(configuration, sourceHost) {
         downloadRelease: downloads.downloadRelease,
 
         resolve: (args, host) => {
+            const itemId = segment(args.itemId);
+            if (args.variantId !== undefined && !id(args.variantId))
+                throw new Error('selected_variant_unavailable');
             const position = tickInteger(args.positionTicks);
             // Only the server knows whether this connection is on its local network.
             // An unavailable classification must not turn an unknown route into an unlimited one.
@@ -342,76 +388,92 @@ export function createSource(configuration, sourceHost) {
                     endpoint => endpoint.IsLocal === true || endpoint.IsInNetwork === true, () => false)
                 : Promise.resolve(false);
             const playbackInfo = localNetwork.then(local => request(host, 'POST',
-                '/Items/' + segment(args.itemId) + '/PlaybackInfo', { UserId: userId }, {
+                '/Items/' + itemId + '/PlaybackInfo', { UserId: userId }, {
                     UserId: userId, MediaSourceId: args.variantId, StartTimeTicks: position,
                     MaxStreamingBitrate: maxBitrate(args, local), DeviceProfile: deviceProfile(args, local),
-                    AudioStreamIndex: args.audioStreamIndex, SubtitleStreamIndex: args.subtitleStreamIndex,
+                    AudioStreamIndex: audioIndex(args.audioStreamIndex), SubtitleStreamIndex: subtitleIndex(args.subtitleStreamIndex),
                     EnableDirectPlay: !args.forceTranscode, EnableDirectStream: !args.forceTranscode,
                     EnableTranscoding: true, AutoOpenLiveStream: true,
                     AllowVideoStreamCopy: !args.forceTranscode, AllowAudioStreamCopy: true
                 }));
             // Skip markers are useful without previews; sprite metadata is not.
             const details = args.videoPreviews
-                ? request(host, 'GET', userPath('/Items/' + segment(args.itemId)), { Fields: 'Trickplay' })
-                    .then(raw => raw, () => null)
+                ? request(host, 'GET', userPath('/Items/' + itemId), { Fields: 'Trickplay' })
+                    .then(raw => raw.Id === args.itemId ? raw : null, () => null)
                 : Promise.resolve(null);
-            const markers = request(host, 'GET', '/MediaSegments/' + segment(args.itemId)).then(segments, () => []);
+            const markers = request(host, 'GET', '/MediaSegments/' + itemId).then(segments, () => []);
             return Promise.all([playbackInfo, details, markers, localNetwork]).then(([info, raw, skip, local]) => {
-                if (info.ErrorCode)
+                if (!object(info) || info.ErrorCode)
                     throw new Error('playback_unavailable');
-                const sources = info.MediaSources || [];
+                const sources = mediaSources(info.MediaSources);
                 const source = args.variantId ? sources.find(s => s.Id === args.variantId) : sources[0];
                 // Never swap in a different edition than the one asked for.
                 if (!source)
                     throw new Error('selected_variant_unavailable');
                 let url;
                 let playMethod;
-                const copy = !args.forceTranscode && canCopySource(source, args, local);
-                const remux = copy && source.SupportsDirectStream
-                    && (args.preferRemux || !source.TranscodingUrl) && source.DirectStreamUrl;
-                const negotiated = remux || source.TranscodingUrl;
-                if (copy && source.SupportsDirectPlay) {
-                    url = server + '/Videos/' + segment(args.itemId) + '/stream?' + query({ static: true,
-                        MediaSourceId: source.Id, DeviceId: device.id, PlaySessionId: info.PlaySessionId });
+                const tracks = mediaStreams(source.MediaStreams);
+                const copy = !args.forceTranscode && canCopySource(source, tracks, args, local);
+                const playSessionId = id(info.PlaySessionId) || '';
+                if (copy && source.SupportsDirectPlay === true) {
+                    url = server + '/Videos/' + itemId + '/stream?' + query({ static: true,
+                        MediaSourceId: source.Id, DeviceId: device.id, PlaySessionId: playSessionId,
+                        LiveStreamId: id(source.LiveStreamId) });
                     playMethod = 'DirectPlay';
-                } else if (negotiated) {
-                    const videoCopy = /[?&]VideoCodec=copy(?:&|$)/i.test(negotiated);
-                    if (!copy && videoCopy)
-                        throw new Error('selected_variant_unplayable');
-                    // A credential for this server never goes to another host.
-                    if (/^https?:\/\//i.test(negotiated) && negotiated.indexOf(server + '/') !== 0)
-                        throw new Error('cross_origin_stream');
-                    url = /^https?:\/\//i.test(negotiated) ? negotiated
-                                                         : server + '/' + negotiated.replace(/^\/+/, '');
-                    playMethod = remux || videoCopy ? 'DirectStream' : 'Transcode';
                 } else {
-                    throw new Error('selected_variant_unplayable');
+                    const remux = copy && source.SupportsDirectStream === true ? source.DirectStreamUrl : undefined;
+                    const transcode = source.SupportsTranscoding === false ? undefined : source.TranscodingUrl;
+                    const candidates = args.preferRemux ? [[remux, true], [transcode, false]] : [[transcode, false], [remux, true]];
+                    let failure = new Error('selected_variant_unplayable');
+                    for (const [candidate, directStream] of candidates) {
+                        if (candidate === undefined || candidate === null || candidate === '')
+                            continue;
+                        try {
+                            const negotiated = mediaUrl(candidate, server);
+                            const videoCodecs = negotiated.parameters.filter(parameter => parameter.key === 'videocodec');
+                            const codecs = videoCodecs.length
+                                ? videoCodecs[0].value.toLowerCase().split(',').map(codec => codec.trim()).filter(Boolean) : [];
+                            const videoCopy = codecs.includes('copy');
+                            const staticFile = negotiated.parameters.some(parameter => parameter.key === 'static'
+                                && parameter.value.toLowerCase() === 'true');
+                            if (videoCodecs.length > 1 || !copy && (videoCopy || staticFile)
+                                || codecs.some(codec => codec !== 'copy' && !canDecodeVideo(args, codec)))
+                                throw new Error('selected_variant_unplayable');
+                            url = mediaHref(negotiated, copy ? {} : { allowvideostreamcopy: false, enableautostreamcopy: false });
+                            playMethod = directStream || videoCopy ? 'DirectStream' : 'Transcode';
+                            break;
+                        } catch (error) {
+                            failure = error;
+                        }
+                    }
+                    if (!url)
+                        throw failure;
                 }
                 const preview = args.videoPreviews
                     ? trickplay(raw, source.Id, server, { Authorization: authorization() }) : undefined;
                 if (host.isLogEnabled('trace'))
                     host.log('trace', 'Jellyfin playback preview availability',
                         { enabled: args.videoPreviews === true, available: Boolean(preview), playMethod: playMethod });
-                return { url: url, headers: { Authorization: authorization() }, variantId: source.Id,
-                    playSessionId: info.PlaySessionId || '', playMethod: playMethod,
-                    container: (source.Container || '').split(',')[0], streams: (source.MediaStreams || []).map(playbackStream),
-                    segments: skip, trickplay: preview };
+                return Object.assign({ url: url, headers: { Authorization: authorization() }, variantId: source.Id,
+                    playSessionId: playSessionId, playMethod: playMethod,
+                    container: typeof source.Container === 'string' ? source.Container.split(',')[0] : '',
+                    streams: tracks.filter(hasStreamIndex).map(playbackStream),
+                    segments: skip, trickplay: preview }, playbackMetadata(source, tracks, playMethod === 'DirectPlay'));
             });
         },
         segments: (args, host) => request(host, 'GET', '/MediaSegments/' + segment(args.itemId))
             .then(result => ({ segments: segments(result) })),
         report: (args, host) => {
-            const endpoint = { start: '/Sessions/Playing', progress: '/Sessions/Playing/Progress',
-                stop: '/Sessions/Playing/Stopped' }[args.event];
-            if (!endpoint)
+            const endpoints = { start: '/Sessions/Playing', progress: '/Sessions/Playing/Progress', stop: '/Sessions/Playing/Stopped' };
+            if (!Object.prototype.hasOwnProperty.call(endpoints, args.event))
                 throw new Error('invalid_report');
-            const index = value => (Number.isInteger(value) && value >= 0 ? value : undefined);
-            return request(host, 'POST', endpoint, {}, Object.assign({
+            segment(args.itemId);
+            return request(host, 'POST', endpoints[args.event], {}, Object.assign({
                 ItemId: args.itemId, MediaSourceId: args.variantId, PlaySessionId: args.playSessionId,
                 PositionTicks: tickInteger(args.positionTicks), IsPaused: Boolean(args.paused),
                 IsMuted: Boolean(args.muted), VolumeLevel: args.volume, PlaybackRate: args.rate || 1,
-                PlayMethod: args.playMethod, AudioStreamIndex: index(args.audioStreamIndex),
-                SubtitleStreamIndex: args.subtitleStreamIndex === -1 ? -1 : index(args.subtitleStreamIndex),
+                PlayMethod: args.playMethod, AudioStreamIndex: audioIndex(args.audioStreamIndex),
+                SubtitleStreamIndex: subtitleIndex(args.subtitleStreamIndex),
                 CanSeek: true, Failed: Boolean(args.failed)
             }, args.repeatMode && args.event !== 'stop' ? {
                 RepeatMode: args.repeatMode, PlaybackOrder: args.shuffled ? 'Shuffle' : 'Default'
@@ -469,11 +531,11 @@ export function createSource(configuration, sourceHost) {
         // Where an item could be added, for the picker.
         targets: (args, host) => request(host, 'GET', '/Items', { UserId: userId, Recursive: true,
             IncludeItemTypes: args.kind === 'playlist' ? 'Playlist' : 'BoxSet', SortBy: 'SortName', Limit: 500 })
-            .then(result => ({ items: (result.Items || []).map(row => ({ id: row.Id, title: row.Name || '' })) })),
+            .then(result => ({ items: array(result.Items).filter(row => row && id(row.Id)).map(row => ({ id: row.Id, title: row.Name || '' })) })),
 
         groups: (args, host) => request(host, 'GET', '/SyncPlay/List').then(groups => ({
-            items: (Array.isArray(groups) ? groups : []).map(g => ({ id: g.GroupId, name: g.GroupName || '',
-                participants: g.Participants || [] }))
+            items: array(groups).filter(group => group && id(group.GroupId)).map(g => ({ id: g.GroupId, name: g.GroupName || '',
+                participants: array(g.Participants) }))
         })),
         groupCreate: (args, host) => groupAction(host, 'New', { GroupName: args.name }),
         groupJoin: (args, host) => groupAction(host, 'Join', { GroupId: args.groupId }),

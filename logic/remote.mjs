@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Outbound session control. Inbound websocket commands remain in events.mjs.
-import { ticks } from './items.mjs';
+import { hasStreamIndex, id as mediaId, mediaSources, mediaStreams, ticks } from './items.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
 
 const transport = { pause: 'Pause', unpause: 'Unpause', stop: 'Stop', next: 'NextTrack', previous: 'PreviousTrack' };
@@ -47,12 +47,12 @@ export function createRemote(options) {
     }
     function targetId(args) {
         guard();
-        if (typeof args.targetId !== 'string' || !identity(args.targetId))
+        if (!mediaId(args.targetId) || !identity(args.targetId))
             throw new Error('invalid_target');
         return args.targetId;
     }
     function controllable(session) {
-        return session && identity(session.Id) && session.DeviceId !== (device.id || 'spool')
+        return session && mediaId(session.Id) && identity(session.Id) && session.DeviceId !== (device.id || 'spool')
             && (emby ? session.SupportsRemoteControl === true
                 : session.Capabilities && session.Capabilities.SupportsMediaControl === true);
     }
@@ -70,7 +70,7 @@ export function createRemote(options) {
     }
     function session(host, id, read) {
         return request(host, 'GET', '/Sessions', query(id)).then(result => {
-            const found = rows(result).find(row => String(row.Id) === id && controllable(row));
+            const found = rows(result).find(row => controllable(row) && row.Id === id);
             if (!found) {
                 targets.delete(id);
                 snapshots.delete(id);
@@ -138,9 +138,9 @@ export function createRemote(options) {
     function normalize(raw, videoPreviews) {
         const play = raw.PlayState || {};
         const media = raw.NowPlayingItem;
-        const result = { state: media && identity(media.Id) ? play.IsPaused === true ? 'paused' : 'playing' : 'stopped',
+        const result = { state: media && mediaId(media.Id) ? play.IsPaused === true ? 'paused' : 'playing' : 'stopped',
             commands: commands(raw) };
-        if (media && identity(media.Id)) {
+        if (media && mediaId(media.Id)) {
             result.item = item(media);
             result.runtimeTicks = knownTicks(media.RunTimeTicks);
             result.preview = videoPreviews ? preview(raw, media) : undefined;
@@ -160,13 +160,14 @@ export function createRemote(options) {
         if (play.PlaybackOrder === 'Shuffle' || play.PlaybackOrder === 'Default')
             result.shuffled = play.PlaybackOrder === 'Shuffle';
         result.currentEntryId = identity(raw.PlaylistItemId);
-        const mediaSource = play.MediaSource || (media && (media.MediaSources || []).find(source => source.Id === play.MediaSourceId));
-        const streams = mediaSource && mediaSource.MediaStreams || media && media.MediaStreams;
+        const mediaSource = play.MediaSource || (media && mediaSources(media.MediaSources).find(source => source.Id === play.MediaSourceId));
+        const selectedStreams = mediaSource && mediaSource.MediaStreams;
+        const streams = Array.isArray(selectedStreams) ? selectedStreams : media && media.MediaStreams;
         if (Array.isArray(streams)) {
             for (const kind of ['Audio', 'Subtitle']) {
                 const seen = new Set();
-                result[kind === 'Audio' ? 'audioTracks' : 'subtitleTracks'] = streams.filter(stream => {
-                    if (stream.Type !== kind || !Number.isInteger(stream.Index) || stream.Index < 0 || seen.has(stream.Index))
+                result[kind === 'Audio' ? 'audioTracks' : 'subtitleTracks'] = mediaStreams(streams).filter(stream => {
+                    if (stream.Type !== kind || !hasStreamIndex(stream) || seen.has(stream.Index))
                         return false;
                     seen.add(stream.Index);
                     return true;
@@ -193,7 +194,7 @@ export function createRemote(options) {
         const media = raw.NowPlayingItem;
         const cache = read.cache;
         const observe = mediaCache.get(id) === cache && read.sequence >= cache.observed;
-        if (!media || !identity(media.Id)) {
+        if (!media || !mediaId(media.Id)) {
             if (observe)
                 mediaCache.delete(id);
             return Promise.resolve(normalize(raw, videoPreviews));
@@ -217,12 +218,14 @@ export function createRemote(options) {
             && read.sequence >= cache.identitySequence;
         const mapped = details => {
             const hydrated = Object.assign({}, details, media);
-            // Reduced session DTOs may explicitly serialize omitted metadata as
-            // null. Keep the richer fields fetched for this exact playing item.
-            for (const field of ['MediaSources', 'MediaStreams', 'Trickplay']) {
-                if (media[field] === null || media[field] === undefined)
+            // Reduced session DTOs may serialize omitted fields as null or empty arrays.
+            for (const field of ['MediaSources', 'MediaStreams']) {
+                if (!Array.isArray(media[field]) || !media[field].length)
                     hydrated[field] = details[field];
             }
+            hydrated.Trickplay = details.Trickplay || media.Trickplay;
+            if (knownTicks(media.RunTimeTicks) === undefined)
+                hydrated.RunTimeTicks = details.RunTimeTicks;
             return normalize(Object.assign({}, raw, { NowPlayingItem: hydrated }), videoPreviews);
         };
         const fallback = () => mapped(current() && cache.details ? cache.details : {});
@@ -276,8 +279,8 @@ export function createRemote(options) {
             const metadata = new Map();
             const identities = [];
             for (const entry of entries) {
-                const entryId = identity(entry.PlaylistItemId);
-                if (!identity(entry.Id) || entryId === undefined || seen.has(entryId))
+                const entryId = entry && identity(entry.PlaylistItemId);
+                if (!entry || !mediaId(entry.Id) || entry.Id.includes(',') || entryId === undefined || seen.has(entryId))
                     throw new Error('remote_queue_unavailable');
                 seen.add(entryId);
                 identities.push({ id: String(entry.Id), entryId: entryId });
@@ -301,7 +304,7 @@ export function createRemote(options) {
             batches.push(request(host, 'GET', userPath('/Items'), { Ids: ids.join(','), Fields: 'MediaSources', Limit: 50 })
                 .then(result => {
                     for (const row of rows(result)) {
-                        if (requested.has(String(row.Id)))
+                        if (row && requested.has(row.Id))
                             loaded.set(String(row.Id), row);
                     }
                 }));

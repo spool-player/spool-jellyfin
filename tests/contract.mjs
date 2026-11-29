@@ -13,6 +13,7 @@ import { settingsContracts } from './settings.mjs';
 import { remoteContracts } from './remote.mjs';
 import { logging } from './host.mjs';
 import { downloadContracts } from './downloads.mjs';
+import { hardeningContracts } from './hardening.mjs';
 const quiet = logging();
 
 let step = 'start';
@@ -236,6 +237,78 @@ function baselineRepairs() {
     });
 }
 
+function metadataContracts() {
+    step = 'selected playback demand metadata';
+    const selected = { Id: 'selected', SupportsDirectPlay: true, Bitrate: 8000000,
+        Size: '9007199254740993', RunTimeTicks: '72000000000',
+        MediaStreams: [{ Type: 'Video', Width: 1920, Height: 1080 }] };
+    const fixture = server({
+        'POST /Items/film/PlaybackInfo': () => respond({ MediaSources: [
+            { Id: 'other', SupportsDirectPlay: true, Size: 123, RunTimeTicks: 456 }, selected] }),
+        'GET /Users/ua/Items/film': { Id: 'film', Size: 999, RunTimeTicks: 888 }
+    });
+    const source = account('ua', 'token');
+    const resolve = () => source.resolve({ itemId: 'film', variantId: 'selected', positionTicks: '0',
+        videoPreviews: false, unlimitedLocalNetwork: true }, fixture.host);
+    return resolve().then(result => {
+        check(result.source.bitrate === 8000000 && result.source.width === 1920 && result.source.height === 1080
+            && result.source.sizeBytes === '9007199254740993' && result.source.runtimeTicks === '72000000000',
+            'original metadata comes from the selected PlaybackInfo edition without losing precision');
+        check(result.delivery.bitrate === 8000000 && result.delivery.sizeBytes === '9007199254740993'
+            && result.delivery.runtimeTicks === '72000000000', 'direct playback describes the selected original');
+        selected.SupportsDirectPlay = false;
+        selected.SupportsDirectStream = true;
+        selected.DirectStreamUrl = '/Videos/film/stream?VideoCodec=copy';
+        return resolve();
+    }).then(result => {
+        check(result.playMethod === 'DirectStream' && result.delivery === undefined
+            && result.source.sizeBytes === '9007199254740993', 'remux retains source demand but not original delivery bytes');
+        selected.SupportsDirectStream = false;
+        selected.TranscodingUrl = '/Videos/film/master.m3u8?VideoCodec=h264';
+        return resolve();
+    }).then(result => {
+        check(result.playMethod === 'Transcode' && result.delivery === undefined
+            && result.source.bitrate === 8000000, 'transcoding does not claim original bitrate as actual output');
+        selected.SupportsDirectPlay = true;
+        delete selected.Bitrate;
+        delete selected.Size;
+        delete selected.RunTimeTicks;
+        delete selected.MediaStreams;
+        return resolve();
+    }).then(result => {
+        check(result.source === undefined && result.delivery === undefined, 'missing metadata does not borrow catalogue or another edition');
+        let sequence = Promise.resolve();
+        for (const invalid of [null, true, 0, -1, 1.5, 9007199254740992, '', '+1', '-1', '1.5', '9223372036854775808']) {
+            sequence = sequence.then(() => {
+                selected.Size = invalid;
+                selected.RunTimeTicks = invalid;
+                selected.Bitrate = -1;
+                selected.MediaStreams = [{ Type: 'Video', Width: 1.5, Height: -1 }];
+                return resolve();
+            }).then(result => check(result.source === undefined && result.delivery === undefined,
+                'invalid optional metadata is omitted without breaking playback'));
+        }
+        return sequence.then(() => {
+            selected.Bitrate = 8000000;
+            selected.Size = '000000000000000000009007199254740993';
+            selected.RunTimeTicks = '0000000000000000000072000000000';
+            return [
+                [2147483647, 2147483647, 2147483647, 2147483647],
+                [2147483648, Number.MAX_VALUE, 0, 0]
+            ].reduce((pending, [width, height, expectedWidth, expectedHeight]) => pending.then(() => {
+                selected.MediaStreams = [{ Type: 'Video', Width: width, Height: height }];
+                return resolve().then(result => {
+                    check(result.source.sizeBytes === '9007199254740993' && result.source.runtimeTicks === '72000000000'
+                        && result.delivery.sizeBytes === '9007199254740993' && result.delivery.runtimeTicks === '72000000000',
+                        'padded decimal counts are canonicalized before host admission');
+                    check(result.playMethod === 'DirectPlay' && result.source.width === expectedWidth
+                        && result.source.height === expectedHeight, 'dimension overflow stays unknown without failing playback');
+                });
+            }), Promise.resolve());
+        });
+    });
+}
+
 function previewContracts() {
     step = 'per-playback sprite sheet descriptors';
     const tile = { Width: 320, Height: 180, TileWidth: 4, TileHeight: 3, ThumbnailCount: 25, Interval: 1000 };
@@ -336,7 +409,8 @@ export function run() {
         'GET /Users/ua/Views': { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies',
             ImageTags: { Primary: 'p' } }] },
         'POST /Items/film/PlaybackInfo': call => respond({ PlaySessionId: 'session', MediaSources: [
-            { Id: 'theatrical', SupportsDirectPlay: true, Container: 'mp4' },
+            { Id: 'theatrical', SupportsDirectPlay: true, Container: 'mp4',
+                MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] },
             { Id: 'extended', SupportsDirectPlay: call.body.MediaSourceId !== 'extended',
                 SupportsDirectStream: false, Container: 'mkv',
                 TranscodingUrl: call.body.EnableDirectPlay ? '/videos/film/master.m3u8?x=1'
@@ -352,14 +426,15 @@ export function run() {
     });
 
     step = 'browse';
-    return previewContracts().then(() => downloadContracts()).then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
+    return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
+        .then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => {
         step = 'browse';
         return Promise.all([a.browse({ limit: 1 }, jf.host), b.browse({ limit: 1 }, jf.host)]);
     })
         .then(pages => {
             const page = pages[0];
-            check(page.total === 3 && !page.exhausted && page.cursor === '1', 'paging from TotalRecordCount');
+            check(page.total === 3 && !page.exhausted && page.cursor === '1' && page.seekable, 'paging from TotalRecordCount');
             const item = page.items[0];
             check(item.externalIds.Imdb === 'tt1' && item.resumeTicks === '500' && item.favorite, 'user data');
             check(item.season === 0, 'season zero (specials) is kept');
@@ -378,8 +453,8 @@ export function run() {
                 'filtered nonempty backend pages advance by their raw row count');
             return a.browse({ limit: 1, offset: 2 }, jf.host);
         }).then(page => {
-            check(page.seekable === true && jf.calls[jf.calls.length - 1].url.indexOf('StartIndex=2') > 0,
-                'a seekable listing starts at a requested row');
+            check(!page.seekable && jf.calls[jf.calls.length - 1].url.indexOf('StartIndex=2') > 0,
+                'a listing starts at the requested row and reports dropped positions');
             return fails(() => a.browse({ limit: 1, offset: 1.5 }, jf.host), 'invalid_cursor');
         }).then(() => {
             return fails(() => a.browse({ cursor: '../1' }, jf.host), 'invalid_cursor');

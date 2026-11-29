@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Run only against a disposable server with generated media. Never prints URLs/tokens.
-import { readFile, mkdtemp } from 'node:fs/promises';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,9 @@ import { pipeline } from 'node:stream/promises';
 import { execFileSync } from 'node:child_process';
 import { createSource } from '../logic/provider.mjs';
 
-const configuration = JSON.parse(await readFile(process.argv[2], 'utf8'));
+const configuration = await readFile(process.argv[2] || '', 'utf8').then(JSON.parse).catch(() => {
+    throw new Error('Could not read smoke account configuration');
+});
 const host = {
     device: { id: 'smoke-device', name: 'Isolated smoke', version: '0.9.0' },
     isLogEnabled: () => false,
@@ -29,14 +31,15 @@ const details = await source.details({ itemId: media.id, videoPreviews: false },
 const variants = details.item.variants || [];
 if (variants.length !== 1)
     throw new Error('Smoke needs one generated finite file');
-const directory = await mkdtemp(join(tmpdir(), 'spool-jellyfin-transfers-'));
-for (const mode of ['original', 'transcoded']) {
+async function transfer(mode, directory) {
     const plan = await source.download({ itemId: media.id, variantId: variants[0].id,
         mode: mode, maxBitrate: 1000000, maxHeight: 180 }, host);
     try {
         if (!plan.url || plan.pick)
             throw new Error('Expected finite download plan');
-        const response = await fetch(plan.url, { headers: plan.headers, redirect: 'error' });
+        const response = await fetch(plan.url, { headers: plan.headers, redirect: 'error' }).catch(() => {
+            throw new Error('Could not fetch the download');
+        });
         if (response.status !== 200 || !response.body)
             throw new Error('Transfer failed: HTTP ' + response.status);
         const output = join(directory, mode + '.' + plan.container);
@@ -56,5 +59,12 @@ for (const mode of ['original', 'transcoded']) {
         if (plan.cleanup)
             await source.downloadRelease({ cleanup: plan.cleanup }, host);
     }
+}
+const directory = await mkdtemp(join(tmpdir(), 'spool-jellyfin-transfers-'));
+try {
+    await transfer('original', directory);
+    await transfer('transcoded', directory);
+} finally {
+    await rm(directory, { recursive: true, force: true });
 }
 console.log('Finite original/progressive transfers and session cleanup passed');
