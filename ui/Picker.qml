@@ -7,8 +7,17 @@ import Spool
 FocusScope {
     id: root
     property var provider
-    readonly property string kind: provider ? String(provider.arguments.kind || "") : ""
+    readonly property string kind: provider && provider.arguments ? String(provider.arguments.kind || "") : ""
+    readonly property var screen: picker.item
+    function routeKey(key, phase, repeat) {
+        return !!(screen && screen.routeKey && screen.routeKey(key, phase, repeat))
+    }
+    function activate() {
+        if (screen && screen.activate)
+            screen.activate()
+    }
     Loader {
+        id: picker
         anchors.fill: parent
         focus: true
         sourceComponent: root.kind === "downloadVariant" ? variants : actions
@@ -30,7 +39,31 @@ FocusScope {
         id: variants
         ColumnLayout {
             spacing: Metrics.scaled(12)
-            Component.onCompleted: Qt.callLater(() => InputKeys.focus(list))
+            readonly property MenuRow selectedEdition: list.currentItem as MenuRow
+            Component.onCompleted: Qt.callLater(() => InputKeys.focus(list.count > 0 ? list : cancel))
+            function activate() {
+                if (list.activeFocus && selectedEdition)
+                    selectedEdition.activated()
+                else if (cancel.activeFocus)
+                    cancel.clicked()
+            }
+            function routeKey(key, phase, repeat) {
+                if (key !== Qt.Key_Up && key !== Qt.Key_Down)
+                    return false
+                if (phase === "press") {
+                    if (list.activeFocus) {
+                        if (key === Qt.Key_Down && list.currentIndex === list.count - 1)
+                            InputKeys.focus(cancel)
+                        else if (key === Qt.Key_Down)
+                            list.incrementCurrentIndex()
+                        else
+                            list.decrementCurrentIndex()
+                    } else if (cancel.activeFocus && key === Qt.Key_Up && list.count > 0) {
+                        InputKeys.focus(list)
+                    }
+                }
+                return true
+            }
             AppText {
                 Layout.fillWidth: true
                 text: "Choose edition to download"
@@ -43,7 +76,7 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: root.provider.arguments.variants
+                model: root.provider && root.provider.arguments ? root.provider.arguments.variants : []
                 keyNavigationEnabled: true
                 delegate: MenuRow {
                     required property var modelData
@@ -57,12 +90,9 @@ FocusScope {
                                                             variantId: modelData.id
                                                         })
                 }
-                function activate() {
-                    if (currentItem)
-                        currentItem.activated()
-                }
             }
             ActionButton {
+                id: cancel
                 Layout.alignment: Qt.AlignRight
                 text: "Cancel"
                 kind: "flat"
