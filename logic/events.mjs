@@ -45,7 +45,8 @@ const general = {
     ToggleOsdMenu: ['navigate', { to: 'context-menu' }], ToggleContextMenu: ['navigate', { to: 'context-menu' }],
     ToggleFullscreen: ['navigate', { to: 'fullscreen' }], GoHome: ['navigate', { to: 'home' }],
     GoToSettings: ['navigate', { to: 'settings' }], GoToSearch: ['navigate', { to: 'search' }],
-    Play: ['unpause', {}], Unpause: ['unpause', {}], Pause: ['pause', {}], Stop: ['stop', {}], PlayNext: ['next', {}]
+    Play: ['unpause', {}], Unpause: ['unpause', {}], Pause: ['pause', {}], Stop: ['stop', {}], PlayNext: ['next', {}],
+    ChannelUp: ['channelUp', {}], ChannelDown: ['channelDown', {}], Guide: ['navigate', { to: 'guide' }]
 };
 
 const keys = {

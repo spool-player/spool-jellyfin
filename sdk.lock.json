@@ -1,13 +1,13 @@
 {
   "upstream": "https://github.com/spool-player/spool",
-  "revision": "b72be39ff44501bba40198ea449de036fb0058cb",
+  "revision": "b879626d14990aa2f134671d68b25bdde375113e",
   "localChanges": true,
   "files": {
     "sdk/CMakeLists.txt": "14b20fd1a28ffe94a2ef0de54c8834d59b87f35d7eceacbd3252bc066ea4bea7",
-    "sdk/provider-contract-runner.cpp": "340ef8d1555d73081335977bb13f33d41885ab6e294536cc991b8beadf1ee3f0",
-    "sdk/provider.d.ts": "24f55c298bf2e99662b2865781e2b1761929c3ac866c926d216cb19a15293f61",
-    "sdk/README.md": "e635452c39c556014b3986a0d4aa4e5e523eba78fe4e1252f979fe10dcdf9dd4",
-    "sdk/spool-provider.py": "5cf24091f727d3f800bf4c86eebce7c36f9b6458a7572dc343c3218f21dbbe3c",
+    "sdk/provider-contract-runner.cpp": "b1e60c04bb73f65d57e735c31a41966c2db3c404578ecc17b5068bd1a7786a98",
+    "sdk/provider.d.ts": "32328a81069d51cfde101c17fb0a5dd4ed7e268c1562e7d6970e6a274c5f5549",
+    "sdk/README.md": "14ad6f7833a0c3156b569a854902b466c45f21b69becf5dd9faf1aa9da73f561",
+    "sdk/spool-provider.py": "e768402481395562fe019f7a192d54b3996f51e3000add3992f1fd81a1218f30",
     "sdk/LICENSE": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
   },
   "format": 3

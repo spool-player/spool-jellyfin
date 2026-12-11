@@ -77,6 +77,34 @@ function variant(raw) {
     };
 }
 
+const programmeFlags = [['IsLive', 'live'], ['IsPremiere', 'premiere'], ['IsRepeat', 'repeat'], ['IsNew', 'new'],
+    ['IsHD', 'hd'], ['IsMovie', 'movie'], ['IsSeries', 'series'], ['IsNews', 'news'], ['IsKids', 'kids'],
+    ['IsSports', 'sports']];
+
+// One guide cell; undefined when the row has no usable identity or airing window.
+export function programme(raw) {
+    if (!raw || !id(raw.Id) || !id(raw.ChannelId))
+        return undefined;
+    const start = time(raw.StartDate);
+    const end = time(raw.EndDate);
+    if (!start || !end || end <= start)
+        return undefined;
+    const cell = { id: raw.Id, channelId: raw.ChannelId, title: text(raw.Name), startMs: start, endMs: end };
+    if (text(raw.EpisodeTitle))
+        cell.episodeTitle = raw.EpisodeTitle;
+    if (Number.isInteger(raw.ParentIndexNumber))
+        cell.season = raw.ParentIndexNumber;
+    if (Number.isInteger(raw.IndexNumber))
+        cell.episode = raw.IndexNumber;
+    const tag = text((raw.ImageTags || {}).Primary);
+    if (tag)
+        cell.thumbTag = tag;
+    const flags = programmeFlags.filter(([key]) => raw[key] === true).map(([, flag]) => flag);
+    if (flags.length)
+        cell.flags = flags;
+    return cell;
+}
+
 export function item(raw, features = {}) {
     if (!raw || !id(raw.Id))
         throw new Error('missing_id');
@@ -98,6 +126,8 @@ export function item(raw, features = {}) {
         // Season 0 holds specials; keep it rather than reading it as missing.
         season: Number.isInteger(raw.ParentIndexNumber) ? raw.ParentIndexNumber : undefined,
         episode: Number.isInteger(raw.IndexNumber) ? raw.IndexNumber : undefined,
+        episodeEnd: Number.isInteger(raw.IndexNumberEnd) && Number.isInteger(raw.IndexNumber)
+            && raw.IndexNumberEnd > raw.IndexNumber ? raw.IndexNumberEnd : undefined,
         album: text(raw.Album), albumId: id(raw.AlbumId), albumArtist: text(raw.AlbumArtist),
         posterTag: text(images.Primary), logoTag: text(images.Logo), bannerTag: text(images.Banner),
         thumbTag: text(images.Thumb) || (features.artworkOwners && id(raw.ParentThumbItemId) ? text(raw.ParentThumbImageTag) : ''),
@@ -112,6 +142,27 @@ export function item(raw, features = {}) {
         officialRating: text(raw.OfficialRating), communityRating: number(raw.CommunityRating),
         criticRating: number(raw.CriticRating), externalIds: object(raw.ProviderIds) ? raw.ProviderIds : {}
     };
+    if (result.type === 'TvChannel') {
+        const number = text(raw.ChannelNumber) || text(raw.Number);
+        if (number)
+            result.channelNumber = number;
+        if (raw.ChannelType === 'Radio')
+            result.radio = true;
+        const airing = programme(Object.assign({ ChannelId: raw.Id }, raw.CurrentProgram || {}));
+        if (airing && raw.CurrentProgram)
+            result.airing = airing;
+    } else if (raw.Type === 'Program') {
+        // Jellyfin calls a guide entry a Program; Spool's name says what it is.
+        result.type = 'TvProgram';
+        const cell = programme(raw);
+        if (cell) {
+            result.channelId = cell.channelId;
+            result.startMs = cell.startMs;
+            result.endMs = cell.endMs;
+        }
+        if (text(raw.ChannelName))
+            result.channelName = raw.ChannelName;
+    }
     if (Array.isArray(raw.People))
         result.people = raw.People.filter(p => p && id(p.Id)).map(p => ({
             id: p.Id, name: text(p.Name), type: text(p.Type), role: text(p.Role), imageTag: text(p.PrimaryImageTag)

@@ -11,6 +11,7 @@ import { createCatalogue } from './catalogue.mjs';
 import { createSettings } from './settings.mjs';
 import { createRemote } from './remote.mjs';
 import { createDownloads } from './downloads.mjs';
+import { createLiveTv } from './livetv.mjs';
 import { mediaHref, mediaUrl } from './urls.mjs';
 
 const remoteCommands = ['MoveUp', 'MoveDown', 'MoveLeft', 'MoveRight', 'PageUp', 'PageDown', 'PreviousLetter',
@@ -18,7 +19,7 @@ const remoteCommands = ['MoveUp', 'MoveDown', 'MoveLeft', 'MoveRight', 'PageUp',
     'ToggleMute', 'SetVolume', 'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'ToggleOsd', 'ToggleOsdMenu',
     'ToggleContextMenu', 'ToggleStats', 'ToggleFullscreen', 'GoHome', 'GoToSettings', 'GoToSearch',
     'DisplayContent', 'DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue', 'SetPlaybackOrder',
-    'SetMaxStreamingBitrate', 'Play'];
+    'SetMaxStreamingBitrate', 'Play', 'ChannelUp', 'ChannelDown', 'Guide'];
 
 // sdk BrowseFilters keys this server takes as they are (its query names are
 // case-insensitive); lists of names are joined with |, the rest with commas.
@@ -110,7 +111,7 @@ export function createSource(configuration, sourceHost) {
     const token = configuration.token || '';
     const userId = configuration.userId || '';
 
-    const declared = ["search", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "groupPlayback", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets"];
+    const declared = ["search", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "groupPlayback", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets", "liveTv"];
     const capabilities = {};
     for (const id of declared) {
         if (sourceHost.capabilities && sourceHost.capabilities[id] === true)
@@ -127,6 +128,28 @@ export function createSource(configuration, sourceHost) {
     const downloads = createDownloads({ request, userPath, userId, device, server, authorization, query, segment });
     const remote = createRemote({ request, item, userPath, userId, device, capabilities, server, trickplay,
         authorization, emit: sourceHost.emit });
+    const liveTv = createLiveTv({ request, userPath, userId, page });
+
+    // Live TV is offered once the server shows this user a channel, and
+    // checked again whenever the user's policy changes.
+    let liveOffered = false;
+    function offers() {
+        const current = Object.assign({}, capabilities);
+        delete current.liveTv;
+        if (liveOffered)
+            current.liveTv = true;
+        return current;
+    }
+    function refreshLiveTv() {
+        if (capabilities['liveTv'] !== true || !server || !token || !userId)
+            return;
+        liveTv.available(sourceHost).then(available => available, () => false).then(available => {
+            if (available === liveOffered)
+                return;
+            liveOffered = available;
+            sourceHost.emit('capabilitiesChanged', { capabilities: offers() });
+        });
+    }
 
     function authorization(overrideToken) {
         const value = overrideToken === undefined ? token : overrideToken;
@@ -213,14 +236,18 @@ export function createSource(configuration, sourceHost) {
     let disconnect = null;
     if (server && token && sourceHost.socket) {
         const socketUrl = server.replace(/^http/i, 'ws') + '/socket?' + query({ api_key: token, deviceId: device.id });
-        disconnect = connect(sourceHost, socketUrl, { Authorization: authorization() }, catalogue.invalidate,
-            capabilities['remoteTargets'] === true);
+        disconnect = connect(sourceHost, socketUrl, { Authorization: authorization() }, () => {
+            catalogue.invalidate();
+            refreshLiveTv();
+        }, capabilities['remoteTargets'] === true);
         // Tell the server what this client can be asked to do.
         request(sourceHost, 'POST', '/Sessions/Capabilities/Full', {}, {
             PlayableMediaTypes: ['Video', 'Audio'], SupportedCommands: remoteCommands,
             SupportsMediaControl: true, SupportsPersistentIdentifier: true
         }).then(() => {}, () => {});
     }
+    if (sourceHost.http)
+        refreshLiveTv();
 
     function groupAction(host, path, body) {
         return request(host, 'POST', '/SyncPlay/' + path, {}, body || {}).then(() => ({}));
@@ -235,7 +262,7 @@ export function createSource(configuration, sourceHost) {
         remoteControls: remote.remoteControls,
         remoteControl: remote.remoteControl,
         describe: () => ({
-            capabilities: capabilities,
+            capabilities: offers(),
             artwork: server + '/Items/{itemId}/Images/{type}?tag={tag}&maxWidth={width}&quality={quality}&format={format}'
         }),
 
@@ -376,6 +403,11 @@ export function createSource(configuration, sourceHost) {
         download: downloads.download,
         downloadRelease: downloads.downloadRelease,
 
+        channels: liveTv.channels,
+        guide: liveTv.guide,
+        onNow: liveTv.onNow,
+        guideRange: liveTv.guideRange,
+
         resolve: (args, host) => {
             const itemId = segment(args.itemId);
             if (args.variantId !== undefined && !id(args.variantId))
@@ -449,7 +481,11 @@ export function createSource(configuration, sourceHost) {
                     if (!url)
                         throw failure;
                 }
-                const preview = args.videoPreviews
+                // A channel's source is an unending stream the server opened for this session.
+                const live = source.IsInfiniteStream === true || Boolean(id(source.LiveStreamId));
+                if (live)
+                    liveTv.opened(playSessionId, source, playMethod !== 'DirectPlay');
+                const preview = args.videoPreviews && !live
                     ? trickplay(raw, source.Id, server, { Authorization: authorization() }) : undefined;
                 if (host.isLogEnabled('trace'))
                     host.log('trace', 'Jellyfin playback preview availability',
@@ -458,7 +494,8 @@ export function createSource(configuration, sourceHost) {
                     playSessionId: playSessionId, playMethod: playMethod,
                     container: typeof source.Container === 'string' ? source.Container.split(',')[0] : '',
                     streams: tracks.filter(hasStreamIndex).map(playbackStream),
-                    segments: skip, trickplay: preview }, playbackMetadata(source, tracks, playMethod === 'DirectPlay'));
+                    segments: live ? [] : skip, trickplay: preview }, live ? { live: true }
+                    : playbackMetadata(source, tracks, playMethod === 'DirectPlay'));
             });
         },
         segments: (args, host) => request(host, 'GET', '/MediaSegments/' + segment(args.itemId))
@@ -468,16 +505,23 @@ export function createSource(configuration, sourceHost) {
             if (!Object.prototype.hasOwnProperty.call(endpoints, args.event))
                 throw new Error('invalid_report');
             segment(args.itemId);
-            return request(host, 'POST', endpoints[args.event], {}, Object.assign({
+            const live = liveTv.session(args.playSessionId);
+            const sent = request(host, 'POST', endpoints[args.event], {}, Object.assign({
                 ItemId: args.itemId, MediaSourceId: args.variantId, PlaySessionId: args.playSessionId,
                 PositionTicks: tickInteger(args.positionTicks), IsPaused: Boolean(args.paused),
                 IsMuted: Boolean(args.muted), VolumeLevel: args.volume, PlaybackRate: args.rate || 1,
                 PlayMethod: args.playMethod, AudioStreamIndex: audioIndex(args.audioStreamIndex),
                 SubtitleStreamIndex: subtitleIndex(args.subtitleStreamIndex),
-                CanSeek: true, Failed: Boolean(args.failed)
-            }, args.repeatMode && args.event !== 'stop' ? {
+                CanSeek: !live, Failed: Boolean(args.failed)
+            }, live && live.liveStreamId ? { LiveStreamId: live.liveStreamId } : {},
+            args.repeatMode && args.event !== 'stop' ? {
                 RepeatMode: args.repeatMode, PlaybackOrder: args.shuffled ? 'Shuffle' : 'Default'
-            } : {}, catalogue.queueFields(args))).then(() => ({}));
+            } : {}, catalogue.queueFields(args)));
+            if (args.event !== 'stop' || !live)
+                return sent.then(() => ({}));
+            // The tuner is released even when the stop report itself fails.
+            const release = () => liveTv.close(host, args.playSessionId, device.id);
+            return sent.then(() => release().then(() => ({})), error => release().then(() => { throw error; }));
         },
 
         favorite: (args, host) => request(host, args.value ? 'POST' : 'DELETE',
