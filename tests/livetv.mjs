@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: MPL-2.0
+// Live TV against a scripted Jellyfin: when it is offered, the lineup, guide
+// windows, On Now, live playback and releasing the server's stream on stop.
+import { createSource } from '../logic/provider.mjs';
+import { translate } from '../logic/events.mjs';
+import { logging } from './host.mjs';
+
+const quiet = logging();
+let step = 'start';
+const check = (value, message) => {
+    if (!value)
+        throw new Error('live tv contract: ' + step + ': ' + message);
+};
+const fails = (operation, code) => Promise.resolve().then(operation).then(() => check(false, 'expected ' + code),
+    error => check(error.message === code, 'expected ' + code + ', got ' + error.message));
+const respond = (value, status) => Promise.resolve({ status: status || 200,
+    body: value === undefined ? '' : JSON.stringify(value) });
+// The offer check chains two requests after createSource returns.
+const settle = () => [1, 2, 3, 4, 5, 6, 7, 8].reduce(promise => promise.then(() => null), Promise.resolve());
+
+const hour = 3600000;
+const now = Date.now();
+// Jellyfin writes seven fractional digits.
+const at = ms => new Date(ms).toISOString().replace(/\.(\d{3})Z$/, '.$10000Z');
+const show = (id, channel, start, end, extra) => Object.assign({ Id: id, Type: 'Program', Name: id,
+    ChannelId: channel, StartDate: at(start), EndDate: at(end) }, extra || {});
+
+function jellyfin(routes, capabilities) {
+    const calls = [];
+    const events = [];
+    const host = {
+        device: { id: 'device-1', name: 'TV' }, isLogEnabled: quiet.isLogEnabled, log: quiet.log,
+        capabilities: capabilities || { reporting: true, liveTv: true },
+        emit: (type, payload) => events.push([type, payload]),
+        http: (url, options) => {
+            const method = options.method || 'GET';
+            const path = url.replace(/^https?:\/\/[^/]+(\/jf)?/, '').split('?')[0];
+            const call = { method: method, url: url, path: path,
+                body: options.body ? JSON.parse(options.body) : undefined };
+            calls.push(call);
+            const route = routes[method + ' ' + path];
+            if (route === undefined)
+                return respond({}, 404);
+            return typeof route === 'function' ? route(call) : respond(route);
+        }
+    };
+    return { calls: calls, events: events, host: host };
+}
+
+const source = fixture => createSource({ server: 'https://media.example/jf', userId: 'u', token: 't' }, fixture.host);
+const offered = fixture => fixture.events.filter(([type]) => type === 'capabilitiesChanged');
+
+function offering() {
+    step = 'offer';
+    const fixture = jellyfin({ 'GET /Users/u': { Id: 'u', Policy: { EnableLiveTvAccess: true } },
+        'GET /LiveTv/Channels': { Items: [], TotalRecordCount: 3 } });
+    const tv = source(fixture);
+    check(!tv.describe().capabilities.liveTv && tv.describe().capabilities.reporting,
+        'Live TV is not offered before the server has been asked');
+    // Live TV switched on with no tuner (TotalRecordCount 0), no access, a
+    // failing server, or an undeclared capability: nothing to show.
+    const empty = jellyfin({ 'GET /Users/u': { Id: 'u', Policy: {} },
+        'GET /LiveTv/Channels': { Items: [], TotalRecordCount: 0 } });
+    const denied = jellyfin({ 'GET /Users/u': { Id: 'u', Policy: { EnableLiveTvAccess: false } },
+        'GET /LiveTv/Channels': { Items: [{ Id: 'c' }], TotalRecordCount: 1 } });
+    const failing = jellyfin({ 'GET /Users/u': { Id: 'u', Policy: {} } });
+    const undeclared = jellyfin({ 'GET /Users/u': { Id: 'u', Policy: {} },
+        'GET /LiveTv/Channels': { Items: [], TotalRecordCount: 4 } }, { reporting: true });
+    [empty, denied, failing, undeclared].forEach(source);
+    return settle().then(() => {
+        const offer = offered(fixture);
+        check(offer.length === 1 && offer[0][1].capabilities.liveTv === true
+            && offer[0][1].capabilities.reporting === true,
+            'a user with channels is offered Live TV alongside every other capability');
+        check(tv.describe().capabilities.liveTv === true, 'describe agrees with the offer');
+        for (const nothing of [empty, denied, failing, undeclared])
+            check(offered(nothing).length === 0, 'no channels, no access, a failed check or no declaration offers nothing');
+        check(failing.calls.some(call => call.path === '/LiveTv/Channels'), 'the failing server was actually asked');
+        check(!denied.calls.some(call => call.path === '/LiveTv/Channels'),
+            'a user without Live TV access never asks for channels');
+        check(!undeclared.calls.some(call => call.path.indexOf('/LiveTv') === 0 || call.path === '/Users/u'),
+            'an undeclared capability is never checked');
+    });
+}
+
+function lineup() {
+    step = 'lineup';
+    const fixture = jellyfin({
+        'GET /LiveTv/Channels': call => respond({ TotalRecordCount: 2, Items: /StartIndex=0/.test(call.url) ? [
+            { Id: 'one', Type: 'TvChannel', Name: 'One', ChannelNumber: '7.1', ChannelType: 'TV',
+                ImageTags: { Primary: 'logo' }, UserData: { IsFavorite: true },
+                CurrentProgram: show('news', 'one', now - hour, now + hour, { IsLive: true, IsNews: true }) },
+            { Id: 'radio', Type: 'TvChannel', Name: 'Radio', Number: '900', ChannelType: 'Radio' }] : [] })
+    }, { liveTv: true });
+    const tv = source(fixture);
+    return tv.channels({ limit: 50, favoritesOnly: true, favoritesFirst: true, sort: 'name' }, fixture.host)
+        .then(result => {
+            const call = fixture.calls.find(c => c.path === '/LiveTv/Channels' && /StartIndex=0/.test(c.url)
+                && /Limit=50/.test(c.url));
+            check(call && /IsFavorite=true/.test(call.url) && /EnableFavoriteSorting=true/.test(call.url)
+                && /SortBy=SortName/.test(call.url) && /AddCurrentProgram=true/.test(call.url),
+                'filters, sorting and the airing programme are asked for');
+            check(result.seekable === true && result.total === 2 && result.exhausted, 'the lineup is positional');
+            const [one, radio] = result.items;
+            check(one.type === 'TvChannel' && one.channelNumber === '7.1' && one.favorite && one.posterTag === 'logo',
+                'channel number, favourite and logo map');
+            check(one.airing && one.airing.id === 'news' && one.airing.channelId === 'one'
+                && one.airing.startMs === now - hour && one.airing.endMs === now + hour
+                && one.airing.flags.join(',') === 'live,news', 'the airing programme is a guide cell');
+            check(radio.radio === true && radio.channelNumber === '900' && !radio.airing,
+                'radio stations and the Number fallback map');
+            return tv.channels({ limit: 10, offset: 1 }, fixture.host);
+        }).then(() => {
+            const call = fixture.calls.filter(c => c.path === '/LiveTv/Channels').pop();
+            check(/StartIndex=1/.test(call.url) && !/IsFavorite/.test(call.url) && !/SortBy/.test(call.url),
+                'any row can be asked for, in the server\'s own channel order');
+            return fails(() => tv.channels({ limit: 10, cursor: 'x' }, fixture.host), 'invalid_cursor');
+        });
+}
+
+function guideWindows() {
+    step = 'guide';
+    const start = Math.floor(now / hour) * hour;
+    const end = start + 6 * hour;
+    let pages = 0;
+    const fixture = jellyfin({
+        'POST /LiveTv/Programs': call => {
+            pages++;
+            if (call.body.StartIndex === 0)
+                return respond({ Items: Array.from({ length: 2000 }, (_, index) =>
+                    show('p' + index, index % 2 ? 'b' : 'a', start + index * 1000, start + index * 1000 + 1000)) });
+            return respond({ Items: [
+                show('late', 'b', end - hour, end + hour, { IsPremiere: true, EpisodeTitle: 'Pilot',
+                    ParentIndexNumber: 1, IndexNumber: 2, ImageTags: { Primary: 'thumb' } }),
+                show('ended', 'a', start - hour, start),
+                show('after', 'a', end, end + hour),
+                show('instant', 'a', start + hour, start + hour),
+                show('elsewhere', 'z', start, start + hour),
+                { Id: 'broken', Type: 'Program', ChannelId: 'a', StartDate: 'never' }] });
+        }
+    }, { liveTv: true });
+    const tv = source(fixture);
+    return tv.guide({ channelIds: ['a', 'b', 'a'], startMs: start, endMs: end }, fixture.host).then(result => {
+        const posts = fixture.calls.filter(call => call.path === '/LiveTv/Programs');
+        const first = posts[0].body;
+        check(first.ChannelIds.join(',') === 'a,b' && Date.parse(first.MinEndDate) === start
+            && Date.parse(first.MaxStartDate) === end && first.SortBy[0] === 'StartDate'
+            && first.EnableTotalRecordCount === false, 'one POST names the channels and the window');
+        check(pages === 2 && posts[1].body.StartIndex === 2000, 'a full page is followed by the next');
+        const ids = result.programmes.map(cell => cell.id);
+        check(ids.length === 2001 && ['ended', 'after', 'instant', 'elsewhere', 'broken'].every(id => ids.indexOf(id) < 0),
+            'only programmes overlapping the half-open window on asked-for channels remain');
+        const late = result.programmes.find(cell => cell.id === 'late');
+        check(late.episodeTitle === 'Pilot' && late.season === 1 && late.episode === 2 && late.thumbTag === 'thumb'
+            && late.flags.join(',') === 'premiere' && late.endMs === end + hour, 'cells carry episode and flags');
+        check(result.programmes.every((cell, index, all) => !index || all[index - 1].startMs <= cell.startMs),
+            'cells come in start order');
+        const too = Array.from({ length: 101 }, (_, index) => 'c' + index);
+        return fails(() => tv.guide({ channelIds: too, startMs: start, endMs: end }, fixture.host), 'invalid_channels')
+            .then(() => fails(() => tv.guide({ channelIds: ['a'], startMs: start, endMs: start + 25 * hour },
+                fixture.host), 'invalid_window'))
+            .then(() => fails(() => tv.guide({ channelIds: ['a'], startMs: end, endMs: start }, fixture.host),
+                'invalid_window'))
+            .then(() => fails(() => tv.guide({ channelIds: [], startMs: start, endMs: end }, fixture.host),
+                'invalid_channels'))
+            .then(() => check(pages === 2, 'invalid windows never reach the server'));
+    });
+}
+
+function onNowAndRange() {
+    step = 'on now';
+    const fixture = jellyfin({
+        'GET /LiveTv/Programs/Recommended': { Items: [
+            show('airing', 'one', now - hour, now + hour, { ChannelName: 'One', ImageTags: { Thumb: 't' } }),
+            show('over', 'one', now - 2 * hour, now - 1000)] },
+        'GET /LiveTv/GuideInfo': { StartDate: at(now - hour), EndDate: at(now + 14 * 24 * hour) }
+    }, { liveTv: true });
+    const tv = source(fixture);
+    return tv.onNow({ limit: 10 }, fixture.host).then(result => {
+        const call = fixture.calls.find(c => c.path === '/LiveTv/Programs/Recommended');
+        check(/IsAiring=true/.test(call.url) && /Fields=ChannelInfo/.test(call.url),
+            'On Now asks for airing programmes with their channel');
+        check(result.items.length === 1 && result.exhausted, 'a programme that already ended is dropped');
+        const row = result.items[0];
+        check(row.type === 'TvProgram' && row.channelId === 'one' && row.channelName === 'One'
+            && row.startMs === now - hour && row.endMs === now + hour && row.thumbTag === 't',
+            'a programme is a TvProgram with its channel and window');
+        return tv.guideRange({}, fixture.host);
+    }).then(range => check(range.startMs === now - hour && range.endMs === now + 14 * 24 * hour,
+        'the guide span maps'));
+}
+
+function livePlayback() {
+    step = 'live playback';
+    const reports = [];
+    let stopStatus = 200;
+    const live = (channel, extra) => Object.assign({ Id: 'source-' + channel, Protocol: 'Http', Container: 'ts',
+        IsInfiniteStream: true, RequiresOpening: true, RequiresClosing: true, LiveStreamId: 'stream-' + channel,
+        SupportsDirectPlay: true, SupportsDirectStream: true, SupportsTranscoding: true,
+        MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264', Height: 180 }, { Type: 'Audio', Index: 1, Codec: 'aac' }]
+    }, extra || {});
+    const fixture = jellyfin({
+        'POST /Items/one/PlaybackInfo': { PlaySessionId: 'play-one', MediaSources: [live('one')] },
+        'POST /Items/two/PlaybackInfo': { PlaySessionId: 'play-two', MediaSources: [live('two', {
+            SupportsDirectPlay: false, SupportsDirectStream: false, RequiresClosing: false,
+            TranscodingUrl: '/videos/two/master.m3u8?LiveStreamId=stream-two&VideoCodec=h264' })] },
+        'POST /Items/film/PlaybackInfo': { PlaySessionId: 'play-film', MediaSources: [{ Id: 'film', Container: 'mkv',
+            SupportsDirectPlay: true, RunTimeTicks: 100, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] }] },
+        'POST /Items/three/PlaybackInfo': { PlaySessionId: 'play-three', MediaSources: [live('three', {
+            IsInfiniteStream: false })] },
+        'POST /Items/plugin/PlaybackInfo': { PlaySessionId: 'play-plugin', MediaSources: [{ Id: 'plugin',
+            Container: 'mkv', RequiresOpening: true, LiveStreamId: 'stream-plugin', SupportsDirectPlay: true,
+            RunTimeTicks: 200, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] }] },
+        'POST /Sessions/Playing': call => { reports.push(call.body); return respond(); },
+        'POST /Sessions/Playing/Progress': call => { reports.push(call.body); return respond(); },
+        'POST /Sessions/Playing/Stopped': call => { reports.push(call.body); return respond({}, stopStatus); },
+        'POST /LiveStreams/Close': {},
+        'DELETE /Videos/ActiveEncodings': {}
+    }, { reporting: true, liveTv: true, trickplay: true, segments: true });
+    const tv = source(fixture);
+    const context = { maxBitrate: 0, maxHeight: 0, preferredMaxBitrate: 0, preferredMaxHeight: 0, preferRemux: false,
+        unlimitedLocalNetwork: false, videoCodecs: [], restrictVideoCodecs: false, measuredBitrate: 0,
+        parallelRequests: 1, videoPreviews: true, positionTicks: '0', forceTranscode: false };
+    const report = (event, itemId, resolved) => tv.report({ event: event, itemId: itemId, variantId: resolved.variantId,
+        playSessionId: resolved.playSessionId, playMethod: resolved.playMethod, positionTicks: '50000000', rate: 1,
+        audioStreamIndex: 1, subtitleStreamIndex: -1 }, fixture.host);
+    const closes = () => fixture.calls.filter(call => call.path === '/LiveStreams/Close');
+    let first;
+    return tv.resolve(Object.assign({ itemId: 'one' }, context), fixture.host).then(resolved => {
+        first = resolved;
+        const info = fixture.calls.find(call => call.path === '/Items/one/PlaybackInfo').body;
+        check(info.AutoOpenLiveStream === true, 'the server opens the stream as part of PlaybackInfo');
+        check(resolved.live === true && resolved.playMethod === 'DirectPlay' && /LiveStreamId=stream-one/.test(resolved.url),
+            'a channel resolves to its opened live stream');
+        check(!resolved.trickplay && resolved.segments.length === 0 && !resolved.source && !resolved.delivery,
+            'an unending stream has no previews, markers or sizes');
+        return report('start', 'one', resolved).then(() => report('progress', 'one', resolved))
+            .then(() => report('stop', 'one', resolved));
+    }).then(() => {
+        check(reports.length === 3 && reports.every(body => body.LiveStreamId === 'stream-one' && body.CanSeek === false),
+            'every report names the live stream and says it cannot seek');
+        check(closes().length === 1 && /LiveStreamId=stream-one/.test(closes()[0].url), 'stop closes the stream');
+        check(!fixture.calls.some(call => call.path === '/Videos/ActiveEncodings'), 'direct play has no encode to end');
+        return report('stop', 'one', first);
+    }).then(() => {
+        check(closes().length === 1, 'a stream is closed once');
+        return tv.resolve(Object.assign({ itemId: 'two' }, context), fixture.host);
+    }).then(resolved => {
+        check(resolved.live === true && resolved.playMethod === 'Transcode', 'a transcoded channel is live too');
+        stopStatus = 500;
+        return fails(() => report('stop', 'two', resolved), 'http_500');
+    }).then(() => {
+        const ended = fixture.calls.filter(call => call.path === '/Videos/ActiveEncodings');
+        check(ended.length === 1 && /PlaySessionId=play-two/.test(ended[0].url),
+            'a failed stop report still ends the live transcode');
+        check(closes().length === 1, 'a stream the server does not need closed is left alone');
+        stopStatus = 200;
+        return tv.resolve(Object.assign({ itemId: 'film' }, context), fixture.host);
+    }).then(film => {
+        check(!film.live && film.source && film.source.runtimeTicks === 100, 'video on demand is unchanged');
+        const before = fixture.calls.length;
+        return report('stop', 'film', film).then(() => {
+            const stopped = reports[reports.length - 1];
+            check(stopped.CanSeek === true && stopped.LiveStreamId === undefined, 'VOD reports are unchanged');
+            check(fixture.calls.length === before + 1, 'stopping VOD closes nothing');
+        });
+    }).then(() => tv.resolve(Object.assign({ itemId: 'three', itemType: 'TvChannel' }, context), fixture.host))
+        .then(three => {
+            check(three.live === true, 'a channel is live whatever its source says');
+            return tv.resolve(Object.assign({ itemId: 'plugin' }, context), fixture.host);
+        }).then(plugin => {
+            check(!plugin.live && plugin.source && plugin.source.runtimeTicks === 200 && plugin.segments,
+                'a video the server opened on request is not live: it keeps its length, markers and resume');
+            const before = closes().length;
+            return report('stop', 'plugin', plugin).then(() => check(closes().length === before,
+                'stopping it leaves the server to close its own stream'));
+        });
+}
+
+function remoteChannels() {
+    step = 'remote channel commands';
+    const command = name => {
+        const emitted = [];
+        translate({ MessageType: 'GeneralCommand', Data: { Name: name, Arguments: {} } },
+            (type, payload) => emitted.push([type, payload]));
+        return emitted.find(([type]) => type === 'remote');
+    };
+    const up = command('ChannelUp');
+    const down = command('ChannelDown');
+    const guide = command('Guide');
+    check(up && up[1].command === 'channelUp' && down && down[1].command === 'channelDown',
+        'channel up and down arrive as remote commands');
+    check(guide && guide[1].command === 'navigate' && guide[1].to === 'guide', 'Guide opens the guide');
+}
+
+export function liveTvContracts() {
+    return offering().then(lineup).then(guideWindows).then(onNowAndRange).then(livePlayback).then(remoteChannels);
+}

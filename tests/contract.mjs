@@ -14,6 +14,7 @@ import { remoteContracts } from './remote.mjs';
 import { logging } from './host.mjs';
 import { downloadContracts } from './downloads.mjs';
 import { hardeningContracts } from './hardening.mjs';
+import { liveTvContracts } from './livetv.mjs';
 const quiet = logging();
 
 let step = 'start';
@@ -374,6 +375,12 @@ export function run() {
     const ownerless = item({ Id: 'episode', ParentThumbImageTag: 'unknown',
         ParentBackdropImageTags: ['unknown'] }, { artworkOwners: true });
     check(!ownerless.thumbTag && !ownerless.backdropTag, 'unknown parent ownership cannot create a child image URL');
+    step = 'multi-episode files';
+    check(item({ Id: 'double', Type: 'Episode', IndexNumber: 1, IndexNumberEnd: 2 }).episodeEnd === 2,
+        'a file spanning episodes 1-2 carries its ending episode');
+    for (const raw of [{ IndexNumber: 3, IndexNumberEnd: 3 }, { IndexNumber: 3, IndexNumberEnd: 2 }, { IndexNumberEnd: 4 }])
+        check(item(Object.assign({ Id: 'single', Type: 'Episode' }, raw)).episodeEnd === undefined,
+            'an ending number that does not extend a known start is dropped');
     step = 'server address';
     check(normalizeServer('https://jf.example/base/') === 'https://jf.example/base', 'trailing slashes go');
     check(normalizeServer('http://jf.local:9000') === 'http://jf.local:9000', 'an explicit port stays');
@@ -428,7 +435,7 @@ export function run() {
     step = 'browse';
     return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
-        .then(() => settingsContracts()).then(() => remoteContracts()).then(() => {
+        .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(() => {
         step = 'browse';
         return Promise.all([a.browse({ limit: 1 }, jf.host), b.browse({ limit: 1 }, jf.host)]);
     })

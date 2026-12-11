@@ -17,6 +17,7 @@ Spool. Spool bundles it and keeps it up to date from this repository's releases.
 | `logic/settings.mjs` | Optional native preferences and application-owned DisplayPreferences documents |
 | `logic/remote.mjs` | Negotiated outbound session control and occurrence-aware remote queues |
 | `logic/downloads.mjs` | Exact-edition original files, HTTP progressive encoding and session cleanup |
+| `logic/livetv.mjs` | Live TV: lineup, guide windows, On Now, and closing opened live streams |
 | `ui/Login.qml` | Service labels and Quick Connect operations for Spool's compiled `ServerLogin` |
 | `ui/Picker.qml` | Download edition selection plus compiled item pickers and device controls |
 | `ui/Settings.qml` | Signed-in server-user language and audio/subtitle defaults with policy-aware editing |
@@ -66,6 +67,25 @@ remain available. Remote metadata caches distinguish the preference, so turning
 previews back on can load the selected edition's sheets.
 Spool reads chapters from the media stream. Jellyfin's preview endpoint provides
 sprite sheets.
+
+## Live TV
+
+The `liveTv` capability is offered only while the signed-in user may watch Live
+TV and the server has at least one channel; it is re-checked when the user's
+policy changes. `channels` pages the lineup in the server's channel order, with
+what is airing on each channel. `guide` returns the programmes overlapping a
+window of at most 24 hours on at most 100 channels of one lineup, in start
+order. `onNow` lists airing programmes with their channel; `guideRange` is the
+span the server holds guide data for.
+
+A channel plays at its live edge: the server opens the live stream, playback
+reports carry its `LiveStreamId`, and stopping closes it (and the transcode, if
+any) even when the stop report fails, so the tuner is released. A source is
+live when it is a TvChannel (named in `resolve`'s `itemType`) or the server
+calls it infinite; another source the server opens on request stays an ordinary
+video. Live sessions offer no seeking past the buffer, no trickplay and no skip
+markers. Remote
+`ChannelUp`, `ChannelDown` and `Guide` commands arrive as Spool commands.
 
 ## Local downloads
 
@@ -281,6 +301,22 @@ To try a checkout in Spool without releasing it, configure Spool with
 `-DSPOOL_PROVIDER_OVERRIDES=spool.jellyfin=/path/to/spool-jellyfin`.
 
 ## Releasing
+
+Release **0.2.18** needs a Spool build that knows the `liveTv` capability; older
+builds refuse the package and keep the provider they have. Publish it in the
+store under the 0.2.17 entry's `releases`, with `requires: ["liveTv"]`, so older
+builds, which read only the entry's own version, are never offered it. It adds:
+
+- Live TV: channels, the programme guide, On Now, live playback with stream
+  closing, and remote channel up/down and guide commands.
+- Multi-episode files carry their ending episode (`episodeEnd`).
+- Protocol hardening from #1: stricter URL, ID and response-shape validation;
+  remux then transcode fallback that refuses targets the device cannot decode;
+  skip markers with missing or backwards times are dropped; scrub previews only
+  when their tiles fit the player's texture limits; subtitle links to other
+  origins or carrying credentials are dropped; malformed replies read as a
+  connection error; direct-play URLs carry the opened `LiveStreamId`; and the
+  download edition picker is keyboard-navigable.
 
 Release **0.2.15** makes browse listings seekable: Spool can ask for any row with
 `offset` and load only what is on screen of a large library.
