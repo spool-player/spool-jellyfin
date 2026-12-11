@@ -482,7 +482,9 @@ export function createSource(configuration, sourceHost) {
                         throw failure;
                 }
                 // A channel's source is an unending stream the server opened for this session.
-                const live = source.IsInfiniteStream === true || Boolean(id(source.LiveStreamId));
+                // Other sources the server opens on request (channel plugins, say) stay ordinary
+                // videos: an opened stream alone does not make one live.
+                const live = args.itemType === 'TvChannel' || source.IsInfiniteStream === true;
                 if (live)
                     liveTv.opened(playSessionId, source, playMethod !== 'DirectPlay');
                 const preview = args.videoPreviews && !live

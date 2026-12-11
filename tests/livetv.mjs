@@ -206,6 +206,11 @@ function livePlayback() {
             TranscodingUrl: '/videos/two/master.m3u8?LiveStreamId=stream-two&VideoCodec=h264' })] },
         'POST /Items/film/PlaybackInfo': { PlaySessionId: 'play-film', MediaSources: [{ Id: 'film', Container: 'mkv',
             SupportsDirectPlay: true, RunTimeTicks: 100, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] }] },
+        'POST /Items/three/PlaybackInfo': { PlaySessionId: 'play-three', MediaSources: [live('three', {
+            IsInfiniteStream: false })] },
+        'POST /Items/plugin/PlaybackInfo': { PlaySessionId: 'play-plugin', MediaSources: [{ Id: 'plugin',
+            Container: 'mkv', RequiresOpening: true, LiveStreamId: 'stream-plugin', SupportsDirectPlay: true,
+            RunTimeTicks: 200, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] }] },
         'POST /Sessions/Playing': call => { reports.push(call.body); return respond(); },
         'POST /Sessions/Playing/Progress': call => { reports.push(call.body); return respond(); },
         'POST /Sessions/Playing/Stopped': call => { reports.push(call.body); return respond({}, stopStatus); },
@@ -259,7 +264,17 @@ function livePlayback() {
             check(stopped.CanSeek === true && stopped.LiveStreamId === undefined, 'VOD reports are unchanged');
             check(fixture.calls.length === before + 1, 'stopping VOD closes nothing');
         });
-    });
+    }).then(() => tv.resolve(Object.assign({ itemId: 'three', itemType: 'TvChannel' }, context), fixture.host))
+        .then(three => {
+            check(three.live === true, 'a channel is live whatever its source says');
+            return tv.resolve(Object.assign({ itemId: 'plugin' }, context), fixture.host);
+        }).then(plugin => {
+            check(!plugin.live && plugin.source && plugin.source.runtimeTicks === 200 && plugin.segments,
+                'a video the server opened on request is not live: it keeps its length, markers and resume');
+            const before = closes().length;
+            return report('stop', 'plugin', plugin).then(() => check(closes().length === before,
+                'stopping it leaves the server to close its own stream'));
+        });
 }
 
 function remoteChannels() {
