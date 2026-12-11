@@ -80,8 +80,11 @@ span the server holds guide data for.
 
 A channel plays at its live edge: the server opens the live stream, playback
 reports carry its `LiveStreamId`, and stopping closes it (and the transcode, if
-any) even when the stop report fails, so the tuner is released. Live sessions
-offer no seeking past the buffer, no trickplay and no skip markers. Remote
+any) even when the stop report fails, so the tuner is released. A source is
+live when it is a TvChannel (named in `resolve`'s `itemType`) or the server
+calls it infinite; another source the server opens on request stays an ordinary
+video. Live sessions offer no seeking past the buffer, no trickplay and no skip
+markers. Remote
 `ChannelUp`, `ChannelDown` and `Guide` commands arrive as Spool commands.
 
 ## Local downloads
@@ -300,7 +303,9 @@ To try a checkout in Spool without releasing it, configure Spool with
 ## Releasing
 
 Release **0.2.18** needs a Spool build that knows the `liveTv` capability; older
-builds refuse the package and keep the provider they have. It adds:
+builds refuse the package and keep the provider they have. Publish it in the
+store under the 0.2.17 entry's `releases`, with `requires: ["liveTv"]`, so older
+builds, which read only the entry's own version, are never offered it. It adds:
 
 - Live TV: channels, the programme guide, On Now, live playback with stream
   closing, and remote channel up/down and guide commands.
