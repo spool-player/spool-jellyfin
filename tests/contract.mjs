@@ -428,6 +428,9 @@ export function run() {
         'POST /Playlists/list-1/Items': {},
         'DELETE /Items/film': {},
         'POST /SyncPlay/Seek': {},
+        'POST /SyncPlay/SetRepeatMode': {},
+        'POST /SyncPlay/SetShuffleMode': {},
+        'POST /SyncPlay/SetIgnoreWait': {},
         'GET /GetUtcTime': { RequestReceptionTime: '2026-01-01T00:00:00.0000000Z',
             ResponseTransmissionTime: '2026-01-01T00:00:00.0010000Z' },
         'POST /Sessions/Playing': {}
@@ -625,6 +628,14 @@ export function run() {
         }).then(() => {
             check(jf.calls[jf.calls.length - 1].path === '/SyncPlay/Seek', 'seek goes to SyncPlay');
             return fails(() => a.groupSend({ action: 'teleport' }, jf.host), 'invalid_group_action');
+        }).then(() => fails(() => a.groupSend({ action: 'repeat', mode: 'Sideways' }, jf.host), 'invalid_group_action'))
+            .then(() => Promise.all([a.groupSend({ action: 'repeat', mode: 'RepeatAll' }, jf.host),
+                a.groupSend({ action: 'shuffle', value: true }, jf.host), a.groupSend({ action: 'shuffle', value: false }, jf.host),
+                a.groupSend({ action: 'ignoreWait', value: true }, jf.host)])).then(() => {
+                const sent = jf.calls.slice(-4).map(c => c.path.replace('/SyncPlay/', '') + JSON.stringify(c.body)).join(' ');
+                check(sent === 'SetRepeatMode{"Mode":"RepeatAll"} SetShuffleMode{"Mode":"Shuffle"} '
+                    + 'SetShuffleMode{"Mode":"Sorted"} SetIgnoreWait{"IgnoreWait":true}',
+                    'repeat, shuffle and ignore-wait reach SyncPlay in the bodies the server reads');
         }).then(() => a.clock({}, jf.host)).then(clock => {
             check(clock.received === Date.UTC(2026, 0, 1) && clock.sent === clock.received + 1, 'server clock');
         }).then(() => {
@@ -721,6 +732,17 @@ export function run() {
             check(events[3][1].command === 'seek' && events[3][1].positionTicks === '7', 'remote seek');
             check(events[4][1].command === 'volume' && events[4][1].value === 40, 'remote volume');
             check(events[5][0] === 'changed', 'library changes');
+            // The group's repeat and shuffle policy travels with its queue.
+            const queues = [];
+            const queue = (repeat, shuffle) => translate({ MessageType: 'SyncPlayGroupUpdate', Data: { Type: 'PlayQueue',
+                Data: { LastUpdate: '2026-01-01T00:00:00Z', Playlist: [{ ItemId: 'film', PlaylistItemId: 'e1' }],
+                    PlayingItemIndex: 0, StartPositionTicks: 0, Reason: 'RepeatMode', RepeatMode: repeat,
+                    ShuffleMode: shuffle } } }, (type, payload) => queues.push(payload));
+            queue('RepeatAll', 'Shuffle');
+            queue('Sideways', 'Sorted');
+            check(queues[0].repeatMode === 'RepeatAll' && queues[0].shuffled === true && queues[0].reason === 'RepeatMode',
+                'queue updates carry the group repeat and shuffle modes');
+            check(queues[1].repeatMode === undefined && queues[1].shuffled === false, 'unknown modes are left out');
 
             // The socket: opened with the account's credentials, kept alive once.
             const sockets = [];

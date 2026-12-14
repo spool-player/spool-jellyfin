@@ -4,7 +4,7 @@
 import { array, collectionTypes, detailFields, fields, hasStreamIndex, id, item as mapItem, mediaSources,
     mediaStreams, object, page as mapPage, segments, stream, ticks, time, trickplay } from './items.mjs';
 import { canCopySource, canDecodeVideo, deviceProfile, maxBitrate } from './profile.mjs';
-import { connect } from './events.mjs';
+import { connect, repeatModes } from './events.mjs';
 import { discoveryAddress, normalizeServer, serverCandidates } from './discovery.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
 import { createCatalogue } from './catalogue.mjs';
@@ -612,6 +612,14 @@ export function createSource(configuration, sourceHost) {
                 When: new Date(args.at).toISOString(), PositionTicks: tickInteger(args.positionTicks),
                 IsPlaying: Boolean(args.playing), PlaylistItemId: entry });
             case 'ping': return groupAction(host, 'Ping', { Ping: Math.round(args.ms) });
+            // The group's queue policy; every member sees it in the next queue event.
+            case 'repeat':
+                if (repeatModes.indexOf(args.mode) < 0)
+                    throw new Error('invalid_group_action');
+                return groupAction(host, 'SetRepeatMode', { Mode: args.mode });
+            case 'shuffle': return groupAction(host, 'SetShuffleMode', { Mode: args.value ? 'Shuffle' : 'Sorted' });
+            // This member only: the group stops waiting for it to buffer.
+            case 'ignoreWait': return groupAction(host, 'SetIgnoreWait', { IgnoreWait: args.value === true });
             default: throw new Error('invalid_group_action');
             }
         },
