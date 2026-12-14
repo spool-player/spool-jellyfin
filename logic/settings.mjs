@@ -120,7 +120,7 @@ function preferencePatch(values) {
     return patch;
 }
 
-export function createSettings({ request, userPath, capabilities, userId, emby = false }) {
+export function createSettings({ request, userRecord, capabilities, userId, emby = false }) {
     function requireCapability(id) {
         if (capabilities[id] !== true)
             throw new Error('unsupported_capability');
@@ -137,7 +137,7 @@ export function createSettings({ request, userPath, capabilities, userId, emby =
         });
     }
     function currentUser(host) {
-        return featureRequest('preferences', host, 'GET', userPath('')).then(user => {
+        return featureRequest('preferences', host, 'GET', userRecord()).then(user => {
             if (!object(user) || !object(user.Configuration)
                 || (owns(user, 'Policy') && !object(user.Policy)))
                 throw new Error('invalid_preferences');
@@ -191,7 +191,7 @@ export function createSettings({ request, userPath, capabilities, userId, emby =
                 if (!Object.keys(patch).length)
                     return {};
                 Object.assign(user.Configuration, patch);
-                return featureRequest('preferences', host, 'POST', userPath('/Configuration'), {}, user.Configuration)
+                return featureRequest('preferences', host, 'POST', '/Users/Configuration', { userId: userId }, user.Configuration)
                     .then(() => ({}));
             });
         },

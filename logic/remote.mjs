@@ -32,7 +32,7 @@ function knownTicks(value) {
 }
 
 export function createRemote(options) {
-    const { request, item, userPath, userId, device, capabilities, server, emby } = options;
+    const { request, item, userId, device, capabilities, server, emby } = options;
     const targets = new Map();
     const snapshots = new Map();
     const queueReads = new Map();
@@ -233,8 +233,8 @@ export function createRemote(options) {
             return Promise.resolve(mapped(cache.details));
         // Cache fulfilled data only. Every cold operation owns its HTTP work;
         // cancelling one cannot cancel another reader's metadata request.
-        return request(host, 'GET', userPath('/Items/') + encodeURIComponent(media.Id),
-            { Fields: previews ? 'MediaSources,Trickplay' : 'MediaSources' }).then(details => {
+        return request(host, 'GET', '/Items/' + encodeURIComponent(media.Id),
+            { userId: userId, Fields: previews ? 'MediaSources,Trickplay' : 'MediaSources' }).then(details => {
             if (!details || String(details.Id) !== itemId)
                 return fallback();
             const result = mapped(details);
@@ -301,7 +301,7 @@ export function createRemote(options) {
         for (let offset = 0; offset < missing.length; offset += 50) {
             const ids = missing.slice(offset, offset + 50);
             const requested = new Set(ids);
-            batches.push(request(host, 'GET', userPath('/Items'), { Ids: ids.join(','), Fields: 'MediaSources', Limit: 50 })
+            batches.push(request(host, 'GET', '/Items', { userId: userId, Ids: ids.join(','), Fields: 'MediaSources', Limit: 50 })
                 .then(result => {
                     for (const row of rows(result)) {
                         if (row && requested.has(row.Id))

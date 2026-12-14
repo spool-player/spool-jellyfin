@@ -2,7 +2,7 @@
 // Optional catalogue contracts. All IDs here are server IDs, never host-scoped IDs.
 import { wireSnapshot } from './wire.mjs';
 
-export function createCatalogue({ request, list, userPath, segment, capabilities, userId, emby = false }) {
+export function createCatalogue({ request, list, userRecord, segment, capabilities, userId, emby = false }) {
     let policy = null;
     let policyGeneration = 0;
     let queue = null;
@@ -18,14 +18,14 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         if (policy)
             return Promise.resolve(policy);
         const generation = policyGeneration;
-        return request(host, 'GET', userPath('')).then(user => {
+        return request(host, 'GET', userRecord()).then(user => {
             if (generation !== policyGeneration)
                 throw new Error('permissions_changed');
             policy = user.Policy || {};
             return policy;
         });
     }
-    const rawItem = (host, id) => request(host, 'GET', userPath('/Items/' + segment(id)));
+    const rawItem = (host, id) => request(host, 'GET', '/Items/' + segment(id), { userId: userId });
     function collectionAllowed(p) {
         return p.EnableCollectionManagement === true || p.IsAdministrator === true;
     }
@@ -183,8 +183,8 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
             const limit = boundedLimit(args, 100);
             const parameters = { SearchTerm: args.query, Recursive: true, EnableTotalRecordCount: false };
             return Promise.all([
-                list(host, userPath('/Items'), { limit: limit }, Object.assign({}, parameters, { IncludeItemTypes: 'Series' })),
-                list(host, userPath('/Items'), { limit: limit }, Object.assign({}, parameters, {
+                list(host, '/Items', { limit: limit }, Object.assign({}, parameters, { IncludeItemTypes: 'Series' })),
+                list(host, '/Items', { limit: limit }, Object.assign({}, parameters, {
                     IncludeItemTypes: 'Movie,Series,Episode,MusicVideo,Video,Audio,MusicAlbum,MusicArtist,Book,AudioBook,BoxSet,Playlist,Season,Folder,Person,Trailer'
                 }))
             ]).then(results => {
@@ -204,7 +204,7 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         suggestions: (args, host) => {
             requireCapability('suggestions');
             const limit = boundedLimit(args, 60);
-            return list(host, userPath('/Items'), { limit: limit }, {
+            return list(host, '/Items', { limit: limit }, {
                 Recursive: true, IncludeItemTypes: 'Movie,Series', MediaTypes: 'Video',
                 SortBy: 'IsFavoriteOrLiked,Random', EnableTotalRecordCount: false
             }).then(result => ({ items: result.items.slice(0, limit), cursor: null, exhausted: true }));
@@ -224,7 +224,7 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
             return containerItem(host, args.containerId).then(raw => {
                 const ordered = raw.Type === 'Playlist';
                 return list(host, ordered ? '/Playlists/' + segment(args.containerId) + '/Items'
-                    : userPath('/Items'), args, ordered ? {} : { ParentId: args.containerId, Recursive: false })
+                    : '/Items', args, ordered ? {} : { ParentId: args.containerId, Recursive: false })
                     .then(result => {
                         for (const row of result.items) {
                             if (!ordered)

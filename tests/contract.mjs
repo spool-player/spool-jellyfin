@@ -90,7 +90,7 @@ function capabilityAvailability() {
         ParentThumbItemId: 'season', ParentThumbImageTag: 'parent-thumb',
         ParentBackdropItemId: 'series', ParentBackdropImageTags: ['parent-backdrop'] };
     const fixture = server({ 'GET /Items': { Items: [raw], TotalRecordCount: 1 },
-        'GET /Users/ua/Items/episode': raw });
+        'GET /Items/episode': raw });
     return fails(() => legacy.speedTest({}, fixture.host), 'unsupported_capability')
         .then(() => fails(() => wrong.speedTest({}, fixture.host), 'unsupported_capability')).then(() => {
             check(fixture.calls.length === 0 && fixture.speedTests.length === 0,
@@ -128,7 +128,7 @@ function baselineRepairs() {
         const wire = server({
             'POST /Items/film/PlaybackInfo': { MediaSources: [{ Id: 'v', SupportsDirectPlay: true }] },
             'POST /Sessions/Playing': {}, 'POST /Sessions/Playing/Progress': {}, 'POST /Sessions/Playing/Stopped': {},
-            'POST /Users/ua/Items/film/UserData': {},
+            'POST /UserItems/film/UserData': {},
             'POST /SyncPlay/Seek': {}, 'POST /SyncPlay/SetNewQueue': {},
             'POST /SyncPlay/Buffering': {}, 'POST /SyncPlay/Ready': {}
         });
@@ -141,7 +141,7 @@ function baselineRepairs() {
                 field: 'PositionTicks', call: ticks => source.report({ event: event, itemId: 'film',
                     positionTicks: ticks, subtitleStreamIndex: -1, audioStreamIndex: -1, playSessionId: ordinary }, wire.host)
             })),
-            { path: '/Users/ua/Items/film/UserData', field: 'PlaybackPositionTicks',
+            { path: '/UserItems/film/UserData', field: 'PlaybackPositionTicks',
                 call: ticks => source.progress({ itemId: 'film', positionTicks: ticks }, wire.host) },
             { path: '/SyncPlay/Seek', field: 'PositionTicks',
                 call: ticks => source.groupSend({ action: 'seek', positionTicks: ticks }, wire.host) },
@@ -246,7 +246,7 @@ function metadataContracts() {
     const fixture = server({
         'POST /Items/film/PlaybackInfo': () => respond({ MediaSources: [
             { Id: 'other', SupportsDirectPlay: true, Size: 123, RunTimeTicks: 456 }, selected] }),
-        'GET /Users/ua/Items/film': { Id: 'film', Size: 999, RunTimeTicks: 888 }
+        'GET /Items/film': { Id: 'film', Size: 999, RunTimeTicks: 888 }
     });
     const source = account('ua', 'token');
     const resolve = () => source.resolve({ itemId: 'film', variantId: 'selected', positionTicks: '0',
@@ -321,7 +321,7 @@ function previewContracts() {
     } };
     const fixture = server({
         'POST /Items/film/PlaybackInfo': { MediaSources: variants.map(Id => ({ Id: Id, SupportsDirectPlay: true })) },
-        'GET /Users/ua/Items/film': () => metadata ? respond(metadata) : respond({}, 404)
+        'GET /Items/film': () => metadata ? respond(metadata) : respond({}, 404)
     });
     const source = account('ua', 'preview-token');
     const resolve = variantId => source.resolve({ itemId: 'film', variantId: variantId, positionTicks: '0',
@@ -347,7 +347,7 @@ function previewContracts() {
         return source.resolve({ itemId: 'film', variantId: 'other', positionTicks: '0', videoPreviews: false },
             fixture.host).then(result => {
             const calls = fixture.calls.slice(before);
-            check(result.trickplay === undefined && !calls.some(call => call.path === '/Users/ua/Items/film'),
+            check(result.trickplay === undefined && !calls.some(call => call.path === '/Items/film'),
                 'disabled previews skip preview-only metadata without skipping playback');
             metadata = { Id: 'film', MediaSources: [{ Id: 'other' }] };
             return source.details({ itemId: 'film', videoPreviews: false }, fixture.host);
@@ -409,11 +409,11 @@ export function run() {
             ? { TotalRecordCount: 4, Items: [{}] }
             : { TotalRecordCount: 3, Items: /[?&]StartIndex=1(?:&|$)/.test(call.url) ? [] : [film] }),
         'GET /Users/ua': { Policy: { EnableContentDeletion: true } },
-        'GET /Users/ua/Items/list-1': { Id: 'list-1', Type: 'Playlist', CanEditItems: true },
+        'GET /Items/list-1': { Id: 'list-1', Type: 'Playlist', CanEditItems: true },
         'GET /Playlists/list-1/Users/ua': { CanEdit: true },
-        'GET /Users/ua/Items/Latest': [film, { Id: 'show', Name: 'Show', Type: 'Series' }],
-        'GET /Users/ua/Items/film': film,
-        'GET /Users/ua/Views': { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies',
+        'GET /Items/Latest': [film, { Id: 'show', Name: 'Show', Type: 'Series' }],
+        'GET /Items/film': film,
+        'GET /UserViews': { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies',
             ImageTags: { Primary: 'p' } }] },
         'POST /Items/film/PlaybackInfo': call => respond({ PlaySessionId: 'session', MediaSources: [
             { Id: 'theatrical', SupportsDirectPlay: true, Container: 'mp4',
@@ -652,7 +652,7 @@ export function run() {
             });
             return login.probe({ server: 'http://jf.local:8096' }, setup.host).then(info => {
                 check(info.server === 'http://jf.local:8096' && info.name === 'Home', 'probe finds the server');
-                check(info.users[0].hasPassword === false && info.users[0].image.indexOf('/Users/u1/Images') > 0,
+                check(info.users[0].hasPassword === false && info.users[0].image.indexOf('/UserImage?userId=u1&tag=t') > 0,
                     'public users');
                 check(setup.calls[0].options.headers.Authorization.indexOf('Token=') < 0, 'no token before sign-in');
                 return fails(() => login.authenticate({ server: 'http://jf.local:8096', username: 'Ann', password: 'wrong' },

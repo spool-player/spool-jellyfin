@@ -80,7 +80,7 @@ function transport() {
         return f.source.probe({ server: base }, f.host);
     }).then(result => {
         check(result.users.length === 1
-            && result.users[0].image === base + '/Users/public%2Fuser/Images/Primary?tag=a%26b%3Fc&maxWidth=160',
+            && result.users[0].image === base + '/UserImage?userId=public%2Fuser&tag=a%26b%3Fc',
             'partial public users are tolerated and artwork identifiers are escaped');
         response = () => reply({ Authenticated: 'true', Code: '123456' });
         return fails(() => f.source.quickConnectStart({ server: base }, f.host), 'invalid_response')
@@ -150,7 +150,7 @@ function catalogue() {
         payload = null;
         return fails(() => f.source.details({ itemId: 'film' }, f.host), 'missing_id')
             .then(() => f.source.details({ itemId: 'opaque/𝄞?' }, f.host).catch(() => {
-                check(f.calls[f.calls.length - 1].path === '/Users/u/Items/opaque%2F%F0%9D%84%9E%3F',
+                check(f.calls[f.calls.length - 1].path === '/Items/opaque%2F%F0%9D%84%9E%3F',
                     'opaque IDs can include escaped separators and valid Unicode');
             }));
     }).then(() => sequence(['https://media.example/%2e%2e/jf', 'https://media.example/jf/%0d',
@@ -317,7 +317,7 @@ function reporting() {
             check(progress.path === '/Sessions/Playing/Progress' && body.MediaSourceId === 'edition'
                 && body.PlaySessionId === 'session' && body.AudioStreamIndex === 0 && body.SubtitleStreamIndex === -1 && body.IsPaused
                 && /"PositionTicks":9007199254740993/.test(progress.options.body), 'playback progress preserves the session, tracks and exact ticks');
-            check(resume.path === '/Users/u/Items/film/UserData' && JSON.parse(resume.options.body).PlaybackPositionTicks === 0,
+            check(resume.path === '/UserItems/film/UserData' && JSON.parse(resume.options.body).PlaybackPositionTicks === 0,
                 'a separate resume reset is scoped to the current Jellyfin user');
         });
 }

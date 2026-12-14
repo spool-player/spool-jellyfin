@@ -27,11 +27,11 @@ function window(args) {
     return { start: start, end: end, ids: Array.from(new Set(ids)) };
 }
 
-export function createLiveTv({ request, userPath, userId, page }) {
+export function createLiveTv({ request, userRecord, userId, page }) {
     // Offered only while this user can watch at least one channel: a server
     // with Live TV switched on but no tuner has nothing to show.
     function available(host) {
-        return request(host, 'GET', userPath('')).then(user => {
+        return request(host, 'GET', userRecord()).then(user => {
             const policy = object(user && user.Policy) ? user.Policy : {};
             if (policy.EnableLiveTvAccess === false)
                 return false;

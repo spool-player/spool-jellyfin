@@ -73,7 +73,7 @@ function fixture(emby) {
             let result;
             if (path === '/Users/' + id && options.method === 'GET')
                 result = user(id);
-            else if (path === '/Users/' + id + '/Configuration' && options.method === 'POST') {
+            else if (path === '/Users/Configuration' && parameters.userId === id && options.method === 'POST') {
                 user(id).Configuration = clone(body);
                 result = undefined;
             } else if (path.indexOf('/DisplayPreferences/') === 0) {
