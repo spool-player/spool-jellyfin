@@ -2,7 +2,7 @@
 // Optional catalogue contracts. All IDs here are server IDs, never host-scoped IDs.
 import { wireSnapshot } from './wire.mjs';
 
-export function createCatalogue({ request, list, userRecord, segment, capabilities, userId, emby = false }) {
+export function createCatalogue({ request, list, userRecord, routes, segment, capabilities, userId, emby = false }) {
     let policy = null;
     let policyGeneration = 0;
     let queue = null;
@@ -25,7 +25,7 @@ export function createCatalogue({ request, list, userRecord, segment, capabiliti
             return policy;
         });
     }
-    const rawItem = (host, id) => request(host, 'GET', '/Items/' + segment(id), { userId: userId });
+    const rawItem = (host, id) => routes.request(host, 'GET', '/Items/' + segment(id));
     function collectionAllowed(p) {
         return p.EnableCollectionManagement === true || p.IsAdministrator === true;
     }
@@ -100,7 +100,11 @@ export function createCatalogue({ request, list, userRecord, segment, capabiliti
             actions.push({ id: 'playlist', label: 'Add to playlist', icon: 'playlist_add' });
         if (['Movie', 'Series'].indexOf(raw.Type) >= 0 && collectionAllowed(p))
             actions.push({ id: 'collection', label: 'Add to collection', icon: 'library_add' });
-        const permission = raw.Type === 'Playlist' ? editablePlaylist(host, raw)
+        // Before 10.9 a playlist, like a collection, renames only through
+        // the metadata editor.
+        const permission = raw.Type === 'Playlist'
+            ? Promise.all([editablePlaylist(host, raw), routes.current(host)])
+                .then(([editable, modern]) => editable && (modern || collectionRenameAllowed(raw, p)))
             : Promise.resolve(raw.Type === 'BoxSet' && collectionRenameAllowed(raw, p));
         return permission.then(editable => {
             if (editable)

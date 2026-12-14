@@ -120,21 +120,24 @@ function preferencePatch(values) {
     return patch;
 }
 
-export function createSettings({ request, userRecord, capabilities, userId, emby = false }) {
+export function createSettings({ request, userRecord, routes, capabilities, userId, emby = false }) {
     function requireCapability(id) {
         if (capabilities[id] !== true)
             throw new Error('unsupported_capability');
         if (!userId)
             throw new Error('not_signed_in');
     }
-    function featureRequest(feature, host, method, path, parameters, body) {
-        return request(host, method, path, parameters, body).catch(error => {
+    function featureFailure(feature) {
+        return error => {
             if (error.message === 'http_403')
                 throw new Error('permission_denied');
             if (['http_404', 'http_405', 'http_501'].indexOf(error.message) >= 0)
                 throw new Error(feature + '_unavailable');
             throw error;
-        });
+        };
+    }
+    function featureRequest(feature, host, method, path, parameters, body) {
+        return request(host, method, path, parameters, body).catch(featureFailure(feature));
     }
     function currentUser(host) {
         return featureRequest('preferences', host, 'GET', userRecord()).then(user => {
@@ -191,8 +194,8 @@ export function createSettings({ request, userRecord, capabilities, userId, emby
                 if (!Object.keys(patch).length)
                     return {};
                 Object.assign(user.Configuration, patch);
-                return featureRequest('preferences', host, 'POST', '/Users/Configuration', { userId: userId }, user.Configuration)
-                    .then(() => ({}));
+                return routes.request(host, 'POST', '/Users/Configuration', {}, user.Configuration)
+                    .then(() => ({}), featureFailure('preferences'));
             });
         },
         dataInfo: () => {

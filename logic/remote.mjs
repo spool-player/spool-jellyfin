@@ -32,7 +32,7 @@ function knownTicks(value) {
 }
 
 export function createRemote(options) {
-    const { request, item, userId, device, capabilities, server, emby } = options;
+    const { request, routes, item, userId, device, capabilities, server, emby } = options;
     const targets = new Map();
     const snapshots = new Map();
     const queueReads = new Map();
@@ -233,8 +233,8 @@ export function createRemote(options) {
             return Promise.resolve(mapped(cache.details));
         // Cache fulfilled data only. Every cold operation owns its HTTP work;
         // cancelling one cannot cancel another reader's metadata request.
-        return request(host, 'GET', '/Items/' + encodeURIComponent(media.Id),
-            { userId: userId, Fields: previews ? 'MediaSources,Trickplay' : 'MediaSources' }).then(details => {
+        return routes.request(host, 'GET', '/Items/' + encodeURIComponent(media.Id),
+            { Fields: previews ? 'MediaSources,Trickplay' : 'MediaSources' }).then(details => {
             if (!details || String(details.Id) !== itemId)
                 return fallback();
             const result = mapped(details);

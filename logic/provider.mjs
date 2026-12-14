@@ -8,6 +8,7 @@ import { connect, repeatModes } from './events.mjs';
 import { discoveryAddress, normalizeServer, serverCandidates } from './discovery.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
 import { createCatalogue } from './catalogue.mjs';
+import { createRoutes, currentRoutes } from './routes.mjs';
 import { createSettings } from './settings.mjs';
 import { createRemote } from './remote.mjs';
 import { createDownloads } from './downloads.mjs';
@@ -121,14 +122,15 @@ export function createSource(configuration, sourceHost) {
     const features = Object.freeze({ artworkOwners: capabilities['artworkOwners'] === true });
     const item = raw => mapItem(raw, features);
     const page = (result, first, limit, positional) => mapPage(result, first, limit, features, positional);
-    // The account's own user record; everything else uses the current
-    // routes, which name the user with `userId`, not a /Users/{id}/ prefix.
+    // The account's own user record, the same on every version; the user's
+    // other routes go through `routes`, which picks this server's form.
     const userRecord = () => '/Users/' + segment(userId);
+    const routes = createRoutes({ request, segment, userId });
 
-    const catalogue = createCatalogue({ request, list, userRecord, segment, capabilities, userId });
-    const settings = createSettings({ request, userRecord, capabilities, userId });
-    const downloads = createDownloads({ request, userRecord, userId, device, server, authorization, query, segment });
-    const remote = createRemote({ request, item, userId, device, capabilities, server, trickplay,
+    const catalogue = createCatalogue({ request, list, userRecord, routes, segment, capabilities, userId });
+    const settings = createSettings({ request, userRecord, routes, capabilities, userId });
+    const downloads = createDownloads({ request, userRecord, routes, userId, device, server, authorization, query, segment });
+    const remote = createRemote({ request, routes, item, userId, device, capabilities, server, trickplay,
         authorization, emit: sourceHost.emit });
     const liveTv = createLiveTv({ request, userRecord, userId, page });
 
@@ -209,7 +211,7 @@ export function createSource(configuration, sourceHost) {
         const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit || 72 : 72, 1), 100);
         const values = Object.assign({ UserId: userId, Fields: fields, EnableImageTypes: 'Primary,Backdrop,Logo,Thumb',
             ImageTypeLimit: 1, EnableUserData: true }, parameters || {}, { StartIndex: first, Limit: limit });
-        return request(host, 'GET', path, values).then(result => page(result, first, limit, positional));
+        return routes.request(host, 'GET', path, values).then(result => page(result, first, limit, positional));
     }
 
     function signIn(host, base, path, body) {
@@ -296,7 +298,10 @@ export function createSource(configuration, sourceHost) {
                 const users = request(host, 'GET', '/Users/Public', {}, undefined, base)
                     .then(rows => array(rows).filter(u => u && id(u.Id)).map(u => ({ id: u.Id, name: u.Name || '',
                         image: typeof u.PrimaryImageTag === 'string' && u.PrimaryImageTag
-                            ? base + '/UserImage?' + query({ userId: u.Id, tag: u.PrimaryImageTag }) : '',
+                            ? base + (currentRoutes(info.Version)
+                                ? '/UserImage?' + query({ userId: u.Id, tag: u.PrimaryImageTag })
+                                : '/Users/' + segment(u.Id) + '/Images/Primary?' + query({ tag: u.PrimaryImageTag, maxWidth: 160 }))
+                            : '',
                         hasPassword: u.HasPassword !== false })), () => []);
                 const quickConnect = request(host, 'GET', '/QuickConnect/Enabled', {}, undefined, base)
                     .then(enabled => ({ quickConnectEnabled: enabled === true, quickConnectAvailable: typeof enabled === 'boolean' }),
@@ -328,7 +333,7 @@ export function createSource(configuration, sourceHost) {
             });
         },
 
-        libraries: (args, host) => request(host, 'GET', '/UserViews', { userId: userId }).then(result => ({
+        libraries: (args, host) => routes.request(host, 'GET', '/UserViews').then(result => ({
             items: array(result.Items).filter(row => row && id(row.Id)).map(row => ({ id: row.Id, title: row.Name || '',
                 collectionType: row.CollectionType || '', posterTag: (row.ImageTags || {}).Primary || '' }))
         })),
@@ -368,8 +373,7 @@ export function createSource(configuration, sourceHost) {
         dataRead: settings.dataRead,
         dataWrite: settings.dataWrite,
         dataDelete: settings.dataDelete,
-        details: (args, host) => request(host, 'GET', '/Items/' + segment(args.itemId),
-            { userId: userId, Fields: detailFields })
+        details: (args, host) => routes.request(host, 'GET', '/Items/' + segment(args.itemId), { Fields: detailFields })
             .then(raw => ({ item: item(raw) })),
         seasons: (args, host) => list(host, '/Shows/' + segment(args.seriesId) + '/Seasons', args),
         episodes: (args, host) => list(host, '/Shows/' + segment(args.seriesId) + '/Episodes', args,
@@ -432,7 +436,7 @@ export function createSource(configuration, sourceHost) {
                 }));
             // Skip markers are useful without previews; sprite metadata is not.
             const details = args.videoPreviews
-                ? request(host, 'GET', '/Items/' + itemId, { userId: userId, Fields: 'Trickplay' })
+                ? routes.request(host, 'GET', '/Items/' + itemId, { Fields: 'Trickplay' })
                     .then(raw => raw.Id === args.itemId ? raw : null, () => null)
                 : Promise.resolve(null);
             const markers = request(host, 'GET', '/MediaSegments/' + itemId).then(segments, () => []);
@@ -528,11 +532,11 @@ export function createSource(configuration, sourceHost) {
             return sent.then(() => release().then(() => ({})), error => release().then(() => { throw error; }));
         },
 
-        favorite: (args, host) => request(host, args.value ? 'POST' : 'DELETE',
-            '/UserFavoriteItems/' + segment(args.itemId), { userId: userId }).then(() => ({})),
-        played: (args, host) => request(host, args.value ? 'POST' : 'DELETE',
-            '/UserPlayedItems/' + segment(args.itemId), { userId: userId }).then(() => ({})),
-        progress: (args, host) => request(host, 'POST', '/UserItems/' + segment(args.itemId) + '/UserData', { userId: userId },
+        favorite: (args, host) => routes.request(host, args.value ? 'POST' : 'DELETE',
+            '/UserFavoriteItems/' + segment(args.itemId)).then(() => ({})),
+        played: (args, host) => routes.request(host, args.value ? 'POST' : 'DELETE',
+            '/UserPlayedItems/' + segment(args.itemId)).then(() => ({})),
+        progress: (args, host) => routes.request(host, 'POST', '/UserItems/' + segment(args.itemId) + '/UserData', {},
             { PlaybackPositionTicks: tickInteger(args.positionTicks) }).then(() => ({})),
 
         // Item menu actions from manifest.json; `pick` shows ui/Picker.qml.
@@ -542,8 +546,8 @@ export function createSource(configuration, sourceHost) {
             case 'like':
             case 'dislike':
             case 'clearRating':
-                return request(host, args.action === 'clearRating' ? 'DELETE' : 'POST', '/UserItems/' + id + '/Rating',
-                    { userId: userId, likes: args.action === 'clearRating' ? undefined : args.action === 'like' })
+                return routes.request(host, args.action === 'clearRating' ? 'DELETE' : 'POST', '/UserItems/' + id + '/Rating',
+                    { likes: args.action === 'clearRating' ? undefined : args.action === 'like' })
                     .then(() => ({ changed: true, itemId: args.itemId,
                         message: args.action === 'clearRating' ? 'Personal rating cleared'
                             : args.action === 'like' ? 'Liked' : 'Disliked' }));
@@ -565,10 +569,11 @@ export function createSource(configuration, sourceHost) {
                 if (!args.newName)
                     return { pick: { kind: 'rename', itemId: args.itemId } };
                 // Playlist owners and editors rename through the playlist
-                // endpoint. Collections have only the metadata editor's
-                // endpoint, which needs an administrator (the menu checks).
-                return request(host, 'GET', '/Items/' + id, { userId: userId }).then(raw => {
-                    if (raw.Type === 'Playlist')
+                // endpoint (10.9+). Collections, and playlists on older
+                // servers, have only the metadata editor's endpoint, which
+                // needs an administrator (the menu checks).
+                return Promise.all([routes.request(host, 'GET', '/Items/' + id), routes.current(host)]).then(([raw, modern]) => {
+                    if (raw.Type === 'Playlist' && modern)
                         return request(host, 'POST', '/Playlists/' + id, {}, { Name: args.newName });
                     raw.Name = args.newName;
                     return request(host, 'POST', '/Items/' + id, {}, raw);

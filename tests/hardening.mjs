@@ -312,7 +312,7 @@ function reporting() {
                 positionTicks: '9007199254740993', audioStreamIndex: 0, subtitleStreamIndex: -1, paused: true }, f.host);
         }).then(() => f.source.progress({ itemId: 'film', positionTicks: '0' }, f.host))
         .then(() => {
-            const [progress, resume] = f.calls;
+            const [progress, resume] = f.calls.filter(call => call.path !== '/System/Info/Public');
             const body = JSON.parse(progress.options.body);
             check(progress.path === '/Sessions/Playing/Progress' && body.MediaSourceId === 'edition'
                 && body.PlaySessionId === 'session' && body.AudioStreamIndex === 0 && body.SubtitleStreamIndex === -1 && body.IsPaused

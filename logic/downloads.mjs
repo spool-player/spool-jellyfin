@@ -37,7 +37,7 @@ function editionChoice(source, index) {
 }
 
 export function createDownloads(options) {
-    const { request, userRecord, userId, device, server, authorization, query, segment } = options;
+    const { request, userRecord, routes, userId, device, server, authorization, query, segment } = options;
     const headers = () => ({ Authorization: authorization() });
     const validSession = value => typeof value === 'string' && /^[a-zA-Z0-9-]{1,128}$/.test(value);
     const mediaIdentity = value => /^[a-f0-9]{32}$|^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
@@ -97,7 +97,7 @@ export function createDownloads(options) {
                 selectedVariant: Boolean(args.variantId), maxBitrate: args.maxBitrate || 0, maxHeight: args.maxHeight || 0 });
         return Promise.all([
             request(host, 'GET', userRecord()),
-            request(host, 'GET', '/Items/' + itemPath, { userId: userId, Fields: 'MediaSources' })
+            routes.request(host, 'GET', '/Items/' + itemPath, { Fields: 'MediaSources' })
         ]).then(([user, raw]) => {
             const policy = user.Policy || {};
             if (policy.EnableContentDownloading !== true)

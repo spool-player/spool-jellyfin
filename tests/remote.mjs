@@ -77,6 +77,8 @@ export function remoteContracts(emby = false) {
             const path = url.replace(/^https:\/\/media.example\/base(?:\/emby)?/, '').split('?')[0];
             const query = parameters(url);
             const body = options.body ? JSON.parse(options.body) : {};
+            if (path === '/System/Info/Public')
+                return response({ Version: '12.4.0' });
             calls.push({ path: path, query: query, body: body, wireBody: options.body, method: options.method });
             if (path === '/Sessions/Capabilities/Full')
                 return response({});
