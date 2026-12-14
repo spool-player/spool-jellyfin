@@ -3,7 +3,7 @@
 // `changed` events. The connection lives as long as the account and comes
 // back by itself after a drop.
 
-import { time, ticks } from './items.mjs';
+import { id as itemId, time, ticks } from './items.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -183,6 +183,13 @@ export function translate(message, emit) {
     }
     case 'LibraryChanged':
         emit('changed', {});
+        break;
+    case 'UserDataChanged':
+        // Played, favourite or resume state changed, here or on another client.
+        // The item is fetched again by path, so its id must be one.
+        for (const entry of Array.isArray(data.UserDataList) ? data.UserDataList : [])
+            if (object(entry) && itemId(entry.ItemId))
+                emit('changed', { itemId: entry.ItemId });
         break;
     }
 }
