@@ -564,7 +564,12 @@ export function createSource(configuration, sourceHost) {
             case 'rename':
                 if (!args.newName)
                     return { pick: { kind: 'rename', itemId: args.itemId } };
+                // Playlist owners and editors rename through the playlist
+                // endpoint. Collections have only the metadata editor's
+                // endpoint, which needs an administrator (the menu checks).
                 return request(host, 'GET', '/Items/' + id, { userId: userId }).then(raw => {
+                    if (raw.Type === 'Playlist')
+                        return request(host, 'POST', '/Playlists/' + id, {}, { Name: args.newName });
                     raw.Name = args.newName;
                     return request(host, 'POST', '/Items/' + id, {}, raw);
                 }).then(() => ({ changed: true, itemId: args.itemId, message: 'Renamed' }));

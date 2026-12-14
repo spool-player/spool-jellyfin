@@ -15,6 +15,7 @@ import { logging } from './host.mjs';
 import { downloadContracts } from './downloads.mjs';
 import { hardeningContracts } from './hardening.mjs';
 import { liveTvContracts } from './livetv.mjs';
+import { routeContracts } from './routes.mjs';
 const quiet = logging();
 
 let step = 'start';
@@ -435,7 +436,7 @@ export function run() {
     step = 'browse';
     return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
-        .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(() => {
+        .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
         step = 'browse';
         return Promise.all([a.browse({ limit: 1 }, jf.host), b.browse({ limit: 1 }, jf.host)]);
     })

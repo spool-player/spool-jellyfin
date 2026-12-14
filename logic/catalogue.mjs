@@ -29,6 +29,12 @@ export function createCatalogue({ request, list, userRecord, segment, capabiliti
     function collectionAllowed(p) {
         return p.EnableCollectionManagement === true || p.IsAdministrator === true;
     }
+    // Jellyfin renames a collection only through the metadata editor's
+    // endpoint, which requires an administrator; collection managers may
+    // still change membership.
+    function collectionRenameAllowed(raw, p) {
+        return raw.CanEditItems !== false && p.IsAdministrator === true;
+    }
     function deleteAllowed(raw, p) {
         if (raw.CanDelete === false)
             return false;
@@ -95,7 +101,7 @@ export function createCatalogue({ request, list, userRecord, segment, capabiliti
         if (['Movie', 'Series'].indexOf(raw.Type) >= 0 && collectionAllowed(p))
             actions.push({ id: 'collection', label: 'Add to collection', icon: 'library_add' });
         const permission = raw.Type === 'Playlist' ? editablePlaylist(host, raw)
-            : Promise.resolve(raw.Type === 'BoxSet' && raw.CanEditItems !== false && collectionAllowed(p));
+            : Promise.resolve(raw.Type === 'BoxSet' && collectionRenameAllowed(raw, p));
         return permission.then(editable => {
             if (editable)
                 actions.push({ id: 'rename', label: 'Rename', icon: 'drive_file_rename_outline' });
