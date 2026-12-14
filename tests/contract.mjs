@@ -704,6 +704,15 @@ export function run() {
             translate({ MessageType: 'GeneralCommand', Data: { Name: 'Unknown' } }, emit);
             translate({ MessageType: 'LibraryChanged', Data: {} }, emit);
             check(events.length === 6, 'unknown commands are dropped');
+            translate({ MessageType: 'UserDataChanged', Data: { UserId: 'u', UserDataList: [
+                { ItemId: 'film', IsFavorite: true }, null, 'film', { ItemId: '' }, { ItemId: 7 }, { ItemId: '..' },
+                { ItemId: 'show', Played: true }] } }, emit);
+            for (const data of [null, 'film', { UserDataList: 'film' }, { UserDataList: [{ ItemId: null }] }])
+                translate({ MessageType: 'UserDataChanged', Data: data }, emit);
+            check(events.length === 8 && events.slice(6).every(event => event[0] === 'changed')
+                && events[6][1].itemId === 'film' && events[7][1].itemId === 'show',
+                'a user data change refreshes each named item, and nothing else');
+            events.length = 6;
             check(events[0][1].command === 'pause' && events[0][1].at === Date.UTC(2026, 0, 1, 0, 0, 0, 123)
                 && events[0][1].positionTicks === '50', 'group command');
             check(events[1][1].type === 'participantJoined' && events[1][1].name === 'Ben', 'participants');
