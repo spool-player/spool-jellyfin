@@ -164,7 +164,11 @@ Server-editing actions also check policy before mutation. Playlist
 editing checks the current user's granular playlist permission when supported,
 falling back conservatively to explicit item edit rights, ownership or explicit
 administrator policy on older servers. Playlist edits use opaque occurrence IDs;
-collections permit membership removal but not reordering. Start/progress reports
+collections permit membership removal but not reordering. Playlists are renamed
+through `POST /Playlists/{id}`, which their owners and editors may use. Jellyfin
+renames a collection, and before 10.9 a playlist, only through the
+administrator-only metadata endpoint, so those renames are offered to
+administrators alone. Start/progress reports
 reuse a source-owned encoded queue snapshot, preserving duplicates without
 re-serializing every entry on unchanged progress. Each revision is validated
 before replacing the cached queue; stop reports are
@@ -242,6 +246,17 @@ Height limits remain in force on local routes. A remux uses the server's
 negotiated URL, never an unbounded static-file fallback; forced transcoding
 disables video stream copy and fails if no transcoded stream is available.
 Codec restrictions never advertise an unsupported fallback output codec.
+
+SyncPlay members can set the group's repeat and shuffle modes, which every member
+receives with the group's queue, and can stop the group waiting for them while
+they buffer (`SetIgnoreWait`, for this member only).
+
+The user's own routes take the form that names the user with `userId` on
+Jellyfin 10.9 and later, never the hidden `/Users/{id}/…` aliases the server
+keeps for old clients; servers before 10.9 have only that older form, so they
+get it. The source reads the server's version once a session from
+`/System/Info/Public`. `/Items/Filters` stays: Jellyfin 12.4's `Filters2` lacks
+years and ratings.
 
 Playback, resume updates, and SyncPlay send decimal tick integers without rounding
 through JavaScript numbers; invalid or overflowing values fail before HTTP.

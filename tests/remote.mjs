@@ -77,6 +77,8 @@ export function remoteContracts(emby = false) {
             const path = url.replace(/^https:\/\/media.example\/base(?:\/emby)?/, '').split('?')[0];
             const query = parameters(url);
             const body = options.body ? JSON.parse(options.body) : {};
+            if (path === '/System/Info/Public')
+                return response({ Version: '12.4.0' });
             calls.push({ path: path, query: query, body: body, wireBody: options.body, method: options.method });
             if (path === '/Sessions/Capabilities/Full')
                 return response({});
@@ -102,14 +104,14 @@ export function remoteContracts(emby = false) {
                 ++queueReads;
                 return response({ Items: entries.map(entry => Object.assign(metadata(entry.Id), entry)), TotalRecordCount: entries.length });
             }
-            if (path === '/Users/u/Items') {
+            if (path === '/Items') {
                 const ids = query.Ids.split(',');
                 check(ids.length <= 50 && new Set(ids).size === ids.length, 'queue metadata batches contain at most 50 unique IDs');
                 ++metadataReads;
                 return response({ Items: ids.slice().reverse().map(metadata) });
             }
-            if (path.indexOf('/Users/u/Items/') === 0)
-                return response(metadata(decodeURIComponent(path.slice('/Users/u/Items/'.length))));
+            if (path.indexOf('/Items/') === 0)
+                return response(metadata(decodeURIComponent(path.slice('/Items/'.length))));
             if (path === '/Sessions/target/Playing') {
                 check(!pending, 'mutations are not blindly repeated');
                 ++replacementCount;
@@ -166,7 +168,7 @@ export function remoteContracts(emby = false) {
         return source.remoteState({ targetId: 'target', videoPreviews: false }, host).then(disabled => {
             check(disabled.preview === undefined && disabled.audioTracks.length === 1 && disabled.subtitleTracks.length === 1,
                 'disabled remote previews retain useful stream tracks');
-            check(calls.slice(previewBefore).filter(call => call.path === '/Users/u/Items/film')
+            check(calls.slice(previewBefore).filter(call => call.path === '/Items/film')
                 .every(call => call.query.Fields.indexOf('Trickplay') < 0),
                 'turning previews off does not hydrate preview-only metadata');
             return source.remoteState({ targetId: 'target', videoPreviews: true }, host);

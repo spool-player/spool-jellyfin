@@ -15,6 +15,7 @@ import { logging } from './host.mjs';
 import { downloadContracts } from './downloads.mjs';
 import { hardeningContracts } from './hardening.mjs';
 import { liveTvContracts } from './livetv.mjs';
+import { routeContracts } from './routes.mjs';
 const quiet = logging();
 
 let step = 'start';
@@ -90,7 +91,7 @@ function capabilityAvailability() {
         ParentThumbItemId: 'season', ParentThumbImageTag: 'parent-thumb',
         ParentBackdropItemId: 'series', ParentBackdropImageTags: ['parent-backdrop'] };
     const fixture = server({ 'GET /Items': { Items: [raw], TotalRecordCount: 1 },
-        'GET /Users/ua/Items/episode': raw });
+        'GET /Items/episode': raw });
     return fails(() => legacy.speedTest({}, fixture.host), 'unsupported_capability')
         .then(() => fails(() => wrong.speedTest({}, fixture.host), 'unsupported_capability')).then(() => {
             check(fixture.calls.length === 0 && fixture.speedTests.length === 0,
@@ -128,7 +129,7 @@ function baselineRepairs() {
         const wire = server({
             'POST /Items/film/PlaybackInfo': { MediaSources: [{ Id: 'v', SupportsDirectPlay: true }] },
             'POST /Sessions/Playing': {}, 'POST /Sessions/Playing/Progress': {}, 'POST /Sessions/Playing/Stopped': {},
-            'POST /Users/ua/Items/film/UserData': {},
+            'POST /UserItems/film/UserData': {},
             'POST /SyncPlay/Seek': {}, 'POST /SyncPlay/SetNewQueue': {},
             'POST /SyncPlay/Buffering': {}, 'POST /SyncPlay/Ready': {}
         });
@@ -141,7 +142,7 @@ function baselineRepairs() {
                 field: 'PositionTicks', call: ticks => source.report({ event: event, itemId: 'film',
                     positionTicks: ticks, subtitleStreamIndex: -1, audioStreamIndex: -1, playSessionId: ordinary }, wire.host)
             })),
-            { path: '/Users/ua/Items/film/UserData', field: 'PlaybackPositionTicks',
+            { path: '/UserItems/film/UserData', field: 'PlaybackPositionTicks',
                 call: ticks => source.progress({ itemId: 'film', positionTicks: ticks }, wire.host) },
             { path: '/SyncPlay/Seek', field: 'PositionTicks',
                 call: ticks => source.groupSend({ action: 'seek', positionTicks: ticks }, wire.host) },
@@ -246,7 +247,7 @@ function metadataContracts() {
     const fixture = server({
         'POST /Items/film/PlaybackInfo': () => respond({ MediaSources: [
             { Id: 'other', SupportsDirectPlay: true, Size: 123, RunTimeTicks: 456 }, selected] }),
-        'GET /Users/ua/Items/film': { Id: 'film', Size: 999, RunTimeTicks: 888 }
+        'GET /Items/film': { Id: 'film', Size: 999, RunTimeTicks: 888 }
     });
     const source = account('ua', 'token');
     const resolve = () => source.resolve({ itemId: 'film', variantId: 'selected', positionTicks: '0',
@@ -321,7 +322,7 @@ function previewContracts() {
     } };
     const fixture = server({
         'POST /Items/film/PlaybackInfo': { MediaSources: variants.map(Id => ({ Id: Id, SupportsDirectPlay: true })) },
-        'GET /Users/ua/Items/film': () => metadata ? respond(metadata) : respond({}, 404)
+        'GET /Items/film': () => metadata ? respond(metadata) : respond({}, 404)
     });
     const source = account('ua', 'preview-token');
     const resolve = variantId => source.resolve({ itemId: 'film', variantId: variantId, positionTicks: '0',
@@ -347,7 +348,7 @@ function previewContracts() {
         return source.resolve({ itemId: 'film', variantId: 'other', positionTicks: '0', videoPreviews: false },
             fixture.host).then(result => {
             const calls = fixture.calls.slice(before);
-            check(result.trickplay === undefined && !calls.some(call => call.path === '/Users/ua/Items/film'),
+            check(result.trickplay === undefined && !calls.some(call => call.path === '/Items/film'),
                 'disabled previews skip preview-only metadata without skipping playback');
             metadata = { Id: 'film', MediaSources: [{ Id: 'other' }] };
             return source.details({ itemId: 'film', videoPreviews: false }, fixture.host);
@@ -409,11 +410,11 @@ export function run() {
             ? { TotalRecordCount: 4, Items: [{}] }
             : { TotalRecordCount: 3, Items: /[?&]StartIndex=1(?:&|$)/.test(call.url) ? [] : [film] }),
         'GET /Users/ua': { Policy: { EnableContentDeletion: true } },
-        'GET /Users/ua/Items/list-1': { Id: 'list-1', Type: 'Playlist', CanEditItems: true },
+        'GET /Items/list-1': { Id: 'list-1', Type: 'Playlist', CanEditItems: true },
         'GET /Playlists/list-1/Users/ua': { CanEdit: true },
-        'GET /Users/ua/Items/Latest': [film, { Id: 'show', Name: 'Show', Type: 'Series' }],
-        'GET /Users/ua/Items/film': film,
-        'GET /Users/ua/Views': { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies',
+        'GET /Items/Latest': [film, { Id: 'show', Name: 'Show', Type: 'Series' }],
+        'GET /Items/film': film,
+        'GET /UserViews': { Items: [{ Id: 'movies', Name: 'Movies', CollectionType: 'movies',
             ImageTags: { Primary: 'p' } }] },
         'POST /Items/film/PlaybackInfo': call => respond({ PlaySessionId: 'session', MediaSources: [
             { Id: 'theatrical', SupportsDirectPlay: true, Container: 'mp4',
@@ -427,6 +428,9 @@ export function run() {
         'POST /Playlists/list-1/Items': {},
         'DELETE /Items/film': {},
         'POST /SyncPlay/Seek': {},
+        'POST /SyncPlay/SetRepeatMode': {},
+        'POST /SyncPlay/SetShuffleMode': {},
+        'POST /SyncPlay/SetIgnoreWait': {},
         'GET /GetUtcTime': { RequestReceptionTime: '2026-01-01T00:00:00.0000000Z',
             ResponseTransmissionTime: '2026-01-01T00:00:00.0010000Z' },
         'POST /Sessions/Playing': {}
@@ -435,7 +439,7 @@ export function run() {
     step = 'browse';
     return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
-        .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(() => {
+        .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
         step = 'browse';
         return Promise.all([a.browse({ limit: 1 }, jf.host), b.browse({ limit: 1 }, jf.host)]);
     })
@@ -624,6 +628,14 @@ export function run() {
         }).then(() => {
             check(jf.calls[jf.calls.length - 1].path === '/SyncPlay/Seek', 'seek goes to SyncPlay');
             return fails(() => a.groupSend({ action: 'teleport' }, jf.host), 'invalid_group_action');
+        }).then(() => fails(() => a.groupSend({ action: 'repeat', mode: 'Sideways' }, jf.host), 'invalid_group_action'))
+            .then(() => Promise.all([a.groupSend({ action: 'repeat', mode: 'RepeatAll' }, jf.host),
+                a.groupSend({ action: 'shuffle', value: true }, jf.host), a.groupSend({ action: 'shuffle', value: false }, jf.host),
+                a.groupSend({ action: 'ignoreWait', value: true }, jf.host)])).then(() => {
+                const sent = jf.calls.slice(-4).map(c => c.path.replace('/SyncPlay/', '') + JSON.stringify(c.body)).join(' ');
+                check(sent === 'SetRepeatMode{"Mode":"RepeatAll"} SetShuffleMode{"Mode":"Shuffle"} '
+                    + 'SetShuffleMode{"Mode":"Sorted"} SetIgnoreWait{"IgnoreWait":true}',
+                    'repeat, shuffle and ignore-wait reach SyncPlay in the bodies the server reads');
         }).then(() => a.clock({}, jf.host)).then(clock => {
             check(clock.received === Date.UTC(2026, 0, 1) && clock.sent === clock.received + 1, 'server clock');
         }).then(() => {
@@ -652,7 +664,7 @@ export function run() {
             });
             return login.probe({ server: 'http://jf.local:8096' }, setup.host).then(info => {
                 check(info.server === 'http://jf.local:8096' && info.name === 'Home', 'probe finds the server');
-                check(info.users[0].hasPassword === false && info.users[0].image.indexOf('/Users/u1/Images') > 0,
+                check(info.users[0].hasPassword === false && info.users[0].image.indexOf('/UserImage?userId=u1&tag=t') > 0,
                     'public users');
                 check(setup.calls[0].options.headers.Authorization.indexOf('Token=') < 0, 'no token before sign-in');
                 return fails(() => login.authenticate({ server: 'http://jf.local:8096', username: 'Ann', password: 'wrong' },
@@ -720,6 +732,17 @@ export function run() {
             check(events[3][1].command === 'seek' && events[3][1].positionTicks === '7', 'remote seek');
             check(events[4][1].command === 'volume' && events[4][1].value === 40, 'remote volume');
             check(events[5][0] === 'changed', 'library changes');
+            // The group's repeat and shuffle policy travels with its queue.
+            const queues = [];
+            const queue = (repeat, shuffle) => translate({ MessageType: 'SyncPlayGroupUpdate', Data: { Type: 'PlayQueue',
+                Data: { LastUpdate: '2026-01-01T00:00:00Z', Playlist: [{ ItemId: 'film', PlaylistItemId: 'e1' }],
+                    PlayingItemIndex: 0, StartPositionTicks: 0, Reason: 'RepeatMode', RepeatMode: repeat,
+                    ShuffleMode: shuffle } } }, (type, payload) => queues.push(payload));
+            queue('RepeatAll', 'Shuffle');
+            queue('Sideways', 'Sorted');
+            check(queues[0].repeatMode === 'RepeatAll' && queues[0].shuffled === true && queues[0].reason === 'RepeatMode',
+                'queue updates carry the group repeat and shuffle modes');
+            check(queues[1].repeatMode === undefined && queues[1].shuffled === false, 'unknown modes are left out');
 
             // The socket: opened with the account's credentials, kept alive once.
             const sockets = [];

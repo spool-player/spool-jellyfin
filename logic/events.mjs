@@ -28,6 +28,8 @@ function position(value, optional = false) {
     try { return wireJson(tickInteger(decimal)); } catch (error) { return undefined; }
 }
 
+export const repeatModes = ['RepeatNone', 'RepeatAll', 'RepeatOne'];
+
 const groupErrors = {
     GroupDoesNotExist: 'group_missing', LibraryAccessDenied: 'access_denied',
     CreateGroupDenied: 'create_denied', JoinGroupDenied: 'join_denied', SyncPlayIsDisabled: 'disabled'
@@ -73,7 +75,7 @@ function remoteGeneral(name, args) {
         const index = integer(args.Index, subtitle ? -1 : 0, 2147483647);
         return index === undefined ? null : { command: subtitle ? 'subtitleTrack' : 'audioTrack', index: index };
     }
-    case 'SetRepeatMode': return ['RepeatNone', 'RepeatAll', 'RepeatOne'].indexOf(args.RepeatMode) >= 0
+    case 'SetRepeatMode': return repeatModes.indexOf(args.RepeatMode) >= 0
         ? { command: 'repeat', mode: args.RepeatMode } : null;
     case 'SetShuffleQueue': return ['Shuffle', 'Sorted'].indexOf(args.ShuffleMode) >= 0
         ? { command: 'shuffle', value: args.ShuffleMode === 'Shuffle' } : null;
@@ -132,9 +134,15 @@ export function translate(message, emit) {
             const decimal = position(update.StartPositionTicks, true);
             if (decimal === undefined)
                 break;
-            emit('group', { type: 'queue', index: update.PlayingItemIndex, at: time(update.LastUpdate),
+            const queue = { type: 'queue', index: update.PlayingItemIndex, at: time(update.LastUpdate),
                 positionTicks: decimal, reason: update.Reason || '',
-                items: (update.Playlist || []).map(e => ({ itemId: e.ItemId, entryId: e.PlaylistItemId })) });
+                items: (update.Playlist || []).map(e => ({ itemId: e.ItemId, entryId: e.PlaylistItemId })) };
+            // The group's repeat and shuffle policy rides on every queue update.
+            if (repeatModes.indexOf(update.RepeatMode) >= 0)
+                queue.repeatMode = update.RepeatMode;
+            if (update.ShuffleMode === 'Shuffle' || update.ShuffleMode === 'Sorted')
+                queue.shuffled = update.ShuffleMode === 'Shuffle';
+            emit('group', queue);
             break;
         }
         case 'UserJoined':

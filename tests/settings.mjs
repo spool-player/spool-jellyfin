@@ -64,6 +64,8 @@ function fixture(emby) {
             const id = token.slice(6);
             const path = parts[0];
             const body = options.body ? JSON.parse(options.body) : undefined;
+            if (path === '/System/Info/Public')
+                return Promise.resolve({ status: 200, body: '{"Version":"12.4.0"}' });
             calls.push({ path: path, method: options.method, body: body });
             if (failure && failure.method === options.method) {
                 const status = failure.status;
@@ -73,7 +75,7 @@ function fixture(emby) {
             let result;
             if (path === '/Users/' + id && options.method === 'GET')
                 result = user(id);
-            else if (path === '/Users/' + id + '/Configuration' && options.method === 'POST') {
+            else if (path === '/Users/Configuration' && parameters.userId === id && options.method === 'POST') {
                 user(id).Configuration = clone(body);
                 result = undefined;
             } else if (path.indexOf('/DisplayPreferences/') === 0) {

@@ -62,13 +62,13 @@ export function catalogueContracts() {
                 ++policyReads;
                 return response({ Policy: policy, Configuration: configuration });
             }
-            if (path === '/Users/u/Items/list')
+            if (path === '/Items/list')
                 return response({ Id: 'list', Type: 'Playlist', CanEditItems: canEdit, CanDelete: canDelete });
             if (path === '/Playlists/list/Users/u')
                 return response({ CanEdit: playlistPermission }, playlistPermissionStatus);
-            if (path === '/Users/u/Items/box')
+            if (path === '/Items/box')
                 return response({ Id: 'box', Type: 'BoxSet' });
-            if (path === '/Users/u/Items/film')
+            if (path === '/Items/film')
                 return response({ Id: 'film', Type: 'Movie', CanDelete: canDelete });
             if (path === '/Playlists/list/Items' && method === 'GET') {
                 ++entryReads;
@@ -101,7 +101,7 @@ export function catalogueContracts() {
                 check((query.ids || query.Ids) === 'film', 'collection removal uses media identity');
                 return response({});
             }
-            if (path === '/Users/u/Items') {
+            if (path === '/Items') {
                 if (query.SearchTerm) {
                     return new Promise(resolve => {
                         searchPending.push({ query: query, resolve: resolve });

@@ -26,8 +26,9 @@ export function downloadContracts() {
         const body = options.body ? JSON.parse(options.body) : {};
         calls.push({ path: path, url: url, body: body, method: options.method, headers: options.headers });
         let result;
-        if (path === '/Users/u') result = { Policy: policy };
-        else if (path === '/Users/u/Items/film') result = { Id: 'film', MediaType: 'Video', MediaSources: sources };
+        if (path === '/System/Info/Public') result = { Version: '12.4.0' };
+        else if (path === '/Users/u') result = { Policy: policy };
+        else if (path === '/Items/film') result = { Id: 'film', MediaType: 'Video', MediaSources: sources };
         else if (/^\/Videos\/[^/]+\/AdditionalParts$/.test(path)) result = { Items: parts };
         else if (path === '/Videos/ActiveEncodings')
             return Promise.resolve({ status: cleanupStatus, body: '' });

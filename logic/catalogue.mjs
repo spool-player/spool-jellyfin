@@ -2,7 +2,7 @@
 // Optional catalogue contracts. All IDs here are server IDs, never host-scoped IDs.
 import { wireSnapshot } from './wire.mjs';
 
-export function createCatalogue({ request, list, userPath, segment, capabilities, userId, emby = false }) {
+export function createCatalogue({ request, list, userRecord, routes, segment, capabilities, userId, emby = false }) {
     let policy = null;
     let policyGeneration = 0;
     let queue = null;
@@ -18,16 +18,22 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         if (policy)
             return Promise.resolve(policy);
         const generation = policyGeneration;
-        return request(host, 'GET', userPath('')).then(user => {
+        return request(host, 'GET', userRecord()).then(user => {
             if (generation !== policyGeneration)
                 throw new Error('permissions_changed');
             policy = user.Policy || {};
             return policy;
         });
     }
-    const rawItem = (host, id) => request(host, 'GET', userPath('/Items/' + segment(id)));
+    const rawItem = (host, id) => routes.request(host, 'GET', '/Items/' + segment(id));
     function collectionAllowed(p) {
         return p.EnableCollectionManagement === true || p.IsAdministrator === true;
+    }
+    // Jellyfin renames a collection only through the metadata editor's
+    // endpoint, which requires an administrator; collection managers may
+    // still change membership.
+    function collectionRenameAllowed(raw, p) {
+        return raw.CanEditItems !== false && p.IsAdministrator === true;
     }
     function deleteAllowed(raw, p) {
         if (raw.CanDelete === false)
@@ -94,8 +100,12 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
             actions.push({ id: 'playlist', label: 'Add to playlist', icon: 'playlist_add' });
         if (['Movie', 'Series'].indexOf(raw.Type) >= 0 && collectionAllowed(p))
             actions.push({ id: 'collection', label: 'Add to collection', icon: 'library_add' });
-        const permission = raw.Type === 'Playlist' ? editablePlaylist(host, raw)
-            : Promise.resolve(raw.Type === 'BoxSet' && raw.CanEditItems !== false && collectionAllowed(p));
+        // Before 10.9 a playlist, like a collection, renames only through
+        // the metadata editor.
+        const permission = raw.Type === 'Playlist'
+            ? Promise.all([editablePlaylist(host, raw), routes.current(host)])
+                .then(([editable, modern]) => editable && (modern || collectionRenameAllowed(raw, p)))
+            : Promise.resolve(raw.Type === 'BoxSet' && collectionRenameAllowed(raw, p));
         return permission.then(editable => {
             if (editable)
                 actions.push({ id: 'rename', label: 'Rename', icon: 'drive_file_rename_outline' });
@@ -183,8 +193,8 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
             const limit = boundedLimit(args, 100);
             const parameters = { SearchTerm: args.query, Recursive: true, EnableTotalRecordCount: false };
             return Promise.all([
-                list(host, userPath('/Items'), { limit: limit }, Object.assign({}, parameters, { IncludeItemTypes: 'Series' })),
-                list(host, userPath('/Items'), { limit: limit }, Object.assign({}, parameters, {
+                list(host, '/Items', { limit: limit }, Object.assign({}, parameters, { IncludeItemTypes: 'Series' })),
+                list(host, '/Items', { limit: limit }, Object.assign({}, parameters, {
                     IncludeItemTypes: 'Movie,Series,Episode,MusicVideo,Video,Audio,MusicAlbum,MusicArtist,Book,AudioBook,BoxSet,Playlist,Season,Folder,Person,Trailer'
                 }))
             ]).then(results => {
@@ -204,7 +214,7 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         suggestions: (args, host) => {
             requireCapability('suggestions');
             const limit = boundedLimit(args, 60);
-            return list(host, userPath('/Items'), { limit: limit }, {
+            return list(host, '/Items', { limit: limit }, {
                 Recursive: true, IncludeItemTypes: 'Movie,Series', MediaTypes: 'Video',
                 SortBy: 'IsFavoriteOrLiked,Random', EnableTotalRecordCount: false
             }).then(result => ({ items: result.items.slice(0, limit), cursor: null, exhausted: true }));
@@ -224,7 +234,7 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
             return containerItem(host, args.containerId).then(raw => {
                 const ordered = raw.Type === 'Playlist';
                 return list(host, ordered ? '/Playlists/' + segment(args.containerId) + '/Items'
-                    : userPath('/Items'), args, ordered ? {} : { ParentId: args.containerId, Recursive: false })
+                    : '/Items', args, ordered ? {} : { ParentId: args.containerId, Recursive: false })
                     .then(result => {
                         for (const row of result.items) {
                             if (!ordered)
