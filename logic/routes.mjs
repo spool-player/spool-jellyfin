@@ -21,18 +21,27 @@ function legacyPath(user, path) {
     const owned = /^\/User(Items|PlayedItems|FavoriteItems)(\/.+)$/.exec(path);
     if (owned)
         return user + '/' + owned[1] + owned[2];
-    return /^\/Items\/[^/]+$/.test(path) ? user + path : path;
+    // An item, /Items/Latest, and an item's trailers and special features.
+    return /^\/Items\/[^/]+(\/LocalTrailers|\/SpecialFeatures)?$/.test(path) ? user + path : path;
+}
+
+// What one read of /System/Info/Public says. A server that answers at all
+// but not with its version is treated as current; a request that never
+// arrived is not an answer.
+export function readCurrent(info) {
+    return info.then(value => currentRoutes(value.Version), error => {
+        if (/^http_\d+$/.test(error.message))
+            return true;
+        throw error;
+    });
 }
 
 export function createRoutes({ request, segment, userId }) {
-    // Decided once a session. A server that answers at all but not with its
-    // version is treated as current; a request that never arrived is retried.
+    // Decided once a session; a request that never arrived is retried.
     let decided = null;
     function current(host) {
         if (!decided) {
-            decided = request(host, 'GET', '/System/Info/Public').then(info => currentRoutes(info.Version), error => {
-                if (/^http_\d+$/.test(error.message))
-                    return true;
+            decided = readCurrent(request(host, 'GET', '/System/Info/Public')).catch(error => {
                 decided = null;
                 throw error;
             });

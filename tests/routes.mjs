@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // The user's routes in the form the server's version takes: a 10.9+ server
 // here answers 404 to the hidden /Users/{id}/... aliases, as it will once it
-// drops them, and a 10.8 one has only those. Also renaming, which must work
-// for playlist owners who are not administrators where the server allows it.
+// drops them, and a 10.8 one has only those (10.8.13's OpenAPI). Also
+// renaming, which must work for playlist owners who are not administrators
+// where the server allows it.
 import { createSource } from '../logic/provider.mjs';
 import { logging } from './host.mjs';
 const quiet = logging();
@@ -48,17 +49,22 @@ function server(userId, policy, routes, version = current) {
 
 const mutations = calls => calls.filter(call => call.method !== 'GET');
 
-// The same calls on each server, at the routes that server has.
+// The same calls on each server, at the routes that server has. A server
+// before 10.9 has no route that sets a resume position (`at.progress` empty).
 function userState(version, at) {
     const film = { Id: 'film', Name: 'Film', Type: 'Movie' };
-    const f = server('u', {}, {
+    const routes = {
         ['GET ' + at.views]: { Items: [{ Id: 'films', Name: 'Films', CollectionType: 'movies' }] },
         ['GET ' + at.resume]: { Items: [film], TotalRecordCount: 1 },
         ['GET ' + at.item]: film,
+        ['GET ' + at.latest]: [film],
+        ['GET ' + at.trailers]: [film], ['GET ' + at.extras]: [film],
         ['POST ' + at.favorite]: {}, ['DELETE ' + at.favorite]: {},
-        ['POST ' + at.played]: {}, ['DELETE ' + at.played]: {},
-        ['POST ' + at.progress]: {}
-    }, version);
+        ['POST ' + at.played]: {}, ['DELETE ' + at.played]: {}
+    };
+    if (at.progress)
+        routes['POST ' + at.progress] = {};
+    const f = server('u', {}, routes, version);
     const v = ' on ' + version;
     return f.source.libraries({}, f.host).then(result => {
         check(result.items.length === 1, 'libraries come from ' + at.views + v);
@@ -68,18 +74,39 @@ function userState(version, at) {
         return f.source.details({ itemId: 'film' }, f.host);
     }).then(result => {
         check(result.item.id === 'film', 'details come from ' + at.item + v);
+        return f.source.latest({ parentId: 'films', limit: 5 }, f.host);
+    }).then(result => {
+        check(result.items.length === 1, 'latest comes from ' + at.latest + v);
+        return f.source.relatedMedia({ itemId: 'film', kind: 'trailers' }, f.host);
+    }).then(result => {
+        check(result.items.length === 1, 'trailers come from ' + at.trailers + v);
+        return f.source.relatedMedia({ itemId: 'film', kind: 'extras' }, f.host);
+    }).then(result => {
+        check(result.items.length === 1, 'special features come from ' + at.extras + v);
         return f.source.favorite({ itemId: 'film', value: true }, f.host);
     }).then(() => f.source.favorite({ itemId: 'film', value: false }, f.host))
         .then(() => f.source.played({ itemId: 'film', value: true }, f.host))
         .then(() => f.source.played({ itemId: 'film', value: false }, f.host))
-        .then(() => f.source.progress({ itemId: 'film', positionTicks: '0' }, f.host))
+        .then(() => at.progress ? f.source.progress({ itemId: 'film', positionTicks: '0' }, f.host)
+            : fails(() => f.source.progress({ itemId: 'film', positionTicks: '0' }, f.host), 'progress_unavailable'))
         .then(() => {
             check(mutations(f.calls).map(call => call.method + ' ' + call.path).join(',')
-                === ['POST ' + at.favorite, 'DELETE ' + at.favorite, 'POST ' + at.played, 'DELETE ' + at.played,
-                    'POST ' + at.progress].join(','), 'favourite, played and progress use ' + version + ' routes');
+                === ['POST ' + at.favorite, 'DELETE ' + at.favorite, 'POST ' + at.played, 'DELETE ' + at.played]
+                    .concat(at.progress ? ['POST ' + at.progress] : []).join(','),
+                'favourite, played and progress use ' + version + ' routes, and nothing is sent where a server has none');
             check(f.calls.filter(call => call.path === '/System/Info/Public').length === 1,
                 'the server version is read once a session, not per request');
         });
+}
+
+// Quick Connect starts with the method the server's version takes.
+function quickConnect(version, method) {
+    const f = server('u', {}, {
+        [method + ' /QuickConnect/Initiate']: { Code: '123456', Secret: 'secret' }
+    }, version);
+    return f.source.quickConnectStart({ server: 'https://media.example/jf' }, f.host).then(result =>
+        check(result.code === '123456' && f.calls.some(call => call.method === method && call.path === '/QuickConnect/Initiate'),
+            'Quick Connect starts with a ' + method + ' on ' + version));
 }
 
 // Sign-in shows each public user's picture at the route their server has.
@@ -174,10 +201,14 @@ function oldRenames() {
 
 export function routeContracts() {
     return userState(current, { views: '/UserViews', resume: '/UserItems/Resume', item: '/Items/film',
+        latest: '/Items/Latest', trailers: '/Items/film/LocalTrailers', extras: '/Items/film/SpecialFeatures',
         favorite: '/UserFavoriteItems/film', played: '/UserPlayedItems/film', progress: '/UserItems/film/UserData' })
         .then(() => userState(old, { views: '/Users/u/Views', resume: '/Users/u/Items/Resume', item: '/Users/u/Items/film',
-            favorite: '/Users/u/FavoriteItems/film', played: '/Users/u/PlayedItems/film',
-            progress: '/Users/u/Items/film/UserData' }))
+            latest: '/Users/u/Items/Latest', trailers: '/Users/u/Items/film/LocalTrailers',
+            extras: '/Users/u/Items/film/SpecialFeatures',
+            favorite: '/Users/u/FavoriteItems/film', played: '/Users/u/PlayedItems/film', progress: '' }))
+        .then(() => quickConnect(current, 'POST'))
+        .then(() => quickConnect(old, 'GET'))
         .then(() => loginPictures(current, '/UserImage?userId=viewer&tag=tag'))
         .then(() => loginPictures(old, '/Users/viewer/Images/Primary?tag=tag&maxWidth=160'))
         .then(renames).then(oldRenames);

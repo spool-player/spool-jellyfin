@@ -254,9 +254,12 @@ they buffer (`SetIgnoreWait`, for this member only).
 The user's own routes take the form that names the user with `userId` on
 Jellyfin 10.9 and later, never the hidden `/Users/{id}/…` aliases the server
 keeps for old clients; servers before 10.9 have only that older form, so they
-get it. The source reads the server's version once a session from
-`/System/Info/Public`. `/Items/Filters` stays: Jellyfin 12.4's `Filters2` lacks
-years and ratings.
+get it (10.8.13's OpenAPI: latest items, trailers and special features are
+among them). The source reads the server's version once a session from
+`/System/Info/Public`. Servers before 10.9 cannot set a resume position, so
+`progress` fails there with `progress_unavailable` without a request, and they
+start Quick Connect with a `GET` where later ones take a `POST`. `/Items/Filters`
+stays: Jellyfin 12.4's `Filters2` lacks years and ratings.
 
 Playback, resume updates, and SyncPlay send decimal tick integers without rounding
 through JavaScript numbers; invalid or overflowing values fail before HTTP.
