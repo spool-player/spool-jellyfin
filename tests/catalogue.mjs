@@ -234,7 +234,8 @@ export function catalogueContracts() {
             playlistPermissionStatus = 404;
             return source.collectionInfo({ containerId: 'list' }, host);
         }).then(info => {
-            check(info.removable, 'older Jellyfin may use explicit item edit rights without the granular endpoint');
+            // tests/routes.mjs covers servers before 10.9, which have no share list to ask.
+            check(!info.removable, 'a playlist not shared with the user is not theirs to edit, whatever the item says');
             canEdit = undefined;
             return source.collectionInfo({ containerId: 'list' }, host);
         }).then(info => {

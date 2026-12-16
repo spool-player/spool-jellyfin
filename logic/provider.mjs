@@ -8,7 +8,7 @@ import { connect, repeatModes } from './events.mjs';
 import { discoveryAddress, normalizeServer, serverCandidates } from './discovery.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
 import { createCatalogue } from './catalogue.mjs';
-import { createRoutes, currentRoutes } from './routes.mjs';
+import { createRoutes, currentRoutes, readCurrent } from './routes.mjs';
 import { createSettings } from './settings.mjs';
 import { createRemote } from './remote.mjs';
 import { createDownloads } from './downloads.mjs';
@@ -316,7 +316,9 @@ export function createSource(configuration, sourceHost) {
             { Username: args.username, Pw: args.password || '' }),
         quickConnectStart: (args, host) => {
             const base = normalizeServer(args.server);
-            return request(host, 'POST', '/QuickConnect/Initiate', {}, undefined, base)
+            // 10.9 made Initiate a POST; older servers take only a GET.
+            return readCurrent(request(host, 'GET', '/System/Info/Public', {}, undefined, base))
+                .then(modern => request(host, modern ? 'POST' : 'GET', '/QuickConnect/Initiate', {}, undefined, base))
                 .then(result => {
                     if (typeof result.Code !== 'string' || !result.Code || typeof result.Secret !== 'string' || !result.Secret)
                         throw new Error('invalid_response');
@@ -382,7 +384,7 @@ export function createSource(configuration, sourceHost) {
         nextUp: (args, host) => list(host, '/Shows/NextUp', args),
         latest: (args, host) => {
             const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit || 24 : 24, 1), 100);
-            return request(host, 'GET', '/Items/Latest', { userId: userId, ParentId: args.parentId, Limit: limit,
+            return routes.request(host, 'GET', '/Items/Latest', { ParentId: args.parentId, Limit: limit,
                 Fields: fields, EnableUserData: true }).then(rows => {
                 const result = page(rows, 0, limit);
                 return { items: result.items.slice(0, limit), total: result.total, cursor: null, exhausted: true };
@@ -536,8 +538,16 @@ export function createSource(configuration, sourceHost) {
             '/UserFavoriteItems/' + segment(args.itemId)).then(() => ({})),
         played: (args, host) => routes.request(host, args.value ? 'POST' : 'DELETE',
             '/UserPlayedItems/' + segment(args.itemId)).then(() => ({})),
-        progress: (args, host) => routes.request(host, 'POST', '/UserItems/' + segment(args.itemId) + '/UserData', {},
-            { PlaybackPositionTicks: tickInteger(args.positionTicks) }).then(() => ({})),
+        progress: (args, host) => {
+            const path = '/UserItems/' + segment(args.itemId) + '/UserData';
+            const body = { PlaybackPositionTicks: tickInteger(args.positionTicks) };
+            // Servers before 10.9 have no route that sets a resume position.
+            return routes.current(host).then(modern => {
+                if (!modern)
+                    throw new Error('progress_unavailable');
+                return routes.request(host, 'POST', path, {}, body);
+            }).then(() => ({}));
+        },
 
         // Item menu actions from manifest.json; `pick` shows ui/Picker.qml.
         runItemAction: (args, host) => catalogue.authorizeAction(args, host).then(() => {
@@ -568,13 +578,14 @@ export function createSource(configuration, sourceHost) {
             case 'rename':
                 if (!args.newName)
                     return { pick: { kind: 'rename', itemId: args.itemId } };
-                // Playlist owners and editors rename through the playlist
-                // endpoint (10.9+). Collections, and playlists on older
-                // servers, have only the metadata editor's endpoint, which
-                // needs an administrator (the menu checks).
-                return Promise.all([routes.request(host, 'GET', '/Items/' + id), routes.current(host)]).then(([raw, modern]) => {
-                    if (raw.Type === 'Playlist' && modern)
+                // The route the menu offered: the playlist endpoint for those
+                // who may edit the playlist (10.9+), otherwise the metadata
+                // editor's, which takes the whole item from an administrator.
+                return catalogue.renameRoute(host, args.itemId).then(({ raw, route }) => {
+                    if (route === 'playlist')
                         return request(host, 'POST', '/Playlists/' + id, {}, { Name: args.newName });
+                    if (route !== 'editor')
+                        throw new Error('permission_denied');
                     raw.Name = args.newName;
                     return request(host, 'POST', '/Items/' + id, {}, raw);
                 }).then(() => ({ changed: true, itemId: args.itemId, message: 'Renamed' }));

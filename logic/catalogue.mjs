@@ -40,25 +40,43 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
             return false;
         return raw.CanDelete === true || p.EnableContentDeletion === true;
     }
+    // Whether this user may change a playlist through /Playlists/{id}. From
+    // 10.9 the server lets only its owner and the users it is shared with to
+    // edit do that, administrators included. A playlist they can see but are
+    // not on the share list of (another user's public playlist, a library
+    // .m3u) answers the lookup with 404. Older servers have no share list and
+    // check nothing, so there the owner or an administrator may.
     function editablePlaylist(host, raw) {
         if (raw.CanEditItems === false)
             return Promise.resolve(false);
+        const owner = String(raw.OwnerUserId || raw.UserId || '') === userId;
         const fallback = () => {
             if (typeof raw.CanEditItems === 'boolean')
                 return Promise.resolve(raw.CanEditItems);
-            return userPolicy(host).then(p =>
-                String(raw.OwnerUserId || raw.UserId || '') === userId || p.IsAdministrator === true);
+            return userPolicy(host).then(p => owner || p.IsAdministrator === true);
         };
         if (emby)
             return fallback();
-        return request(host, 'GET', '/Playlists/' + segment(String(raw.Id)) + '/Users/' + segment(userId))
-            .then(permission => typeof permission.CanEdit === 'boolean' ? permission.CanEdit : fallback(), error => {
-                if (error.message === 'http_403')
-                    return false;
-                if (error.message === 'http_404' || error.message === 'http_405')
-                    return fallback();
-                throw error;
-            });
+        return routes.current(host).then(modern => !modern ? fallback()
+            : request(host, 'GET', '/Playlists/' + segment(String(raw.Id)) + '/Users/' + segment(userId))
+                .then(permission => permission.CanEdit === true || owner, error => {
+                    if (error.message === 'http_403')
+                        return false;
+                    if (error.message === 'http_404' || error.message === 'http_405')
+                        return owner;
+                    throw error;
+                }));
+    }
+    // How this user may rename an item, if at all: 'playlist' through the
+    // playlist's own endpoint (10.9+, for those who may edit it), otherwise
+    // 'editor' through the metadata editor's, which takes any item but only
+    // from an administrator.
+    function renameVia(host, raw, p) {
+        const editor = collectionRenameAllowed(raw, p) ? 'editor' : null;
+        if (raw.Type !== 'Playlist')
+            return Promise.resolve(raw.Type === 'BoxSet' ? editor : null);
+        return Promise.all([editablePlaylist(host, raw), routes.current(host)])
+            .then(([editable, modern]) => editable && modern ? 'playlist' : editor);
     }
     function containerItem(host, id) {
         return rawItem(host, id).then(raw => {
@@ -100,14 +118,8 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
             actions.push({ id: 'playlist', label: 'Add to playlist', icon: 'playlist_add' });
         if (['Movie', 'Series'].indexOf(raw.Type) >= 0 && collectionAllowed(p))
             actions.push({ id: 'collection', label: 'Add to collection', icon: 'library_add' });
-        // Before 10.9 a playlist, like a collection, renames only through
-        // the metadata editor.
-        const permission = raw.Type === 'Playlist'
-            ? Promise.all([editablePlaylist(host, raw), routes.current(host)])
-                .then(([editable, modern]) => editable && (modern || collectionRenameAllowed(raw, p)))
-            : Promise.resolve(raw.Type === 'BoxSet' && collectionRenameAllowed(raw, p));
-        return permission.then(editable => {
-            if (editable)
+        return renameVia(host, raw, p).then(route => {
+            if (route)
                 actions.push({ id: 'rename', label: 'Rename', icon: 'drive_file_rename_outline' });
             if (deleteAllowed(raw, p))
                 actions.push({ id: 'delete', label: 'Delete from server', icon: 'delete' });
@@ -188,6 +200,9 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
     return {
         invalidate: invalidate,
         authorizeAction: authorizeAction,
+        // The item and the route its rename takes (renameVia), for the action.
+        renameRoute: (host, id) => Promise.all([rawItem(host, id), userPolicy(host)])
+            .then(([raw, p]) => renameVia(host, raw, p).then(route => ({ raw: raw, route: route }))),
         queueFields: queueFields,
         search: (args, host) => {
             const limit = boundedLimit(args, 100);
