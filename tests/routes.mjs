@@ -2,8 +2,7 @@
 // The user's routes in the form the server's version takes: a 10.9+ server
 // here answers 404 to the hidden /Users/{id}/... aliases, as it will once it
 // drops them, and a 10.8 one has only those (10.8.13's OpenAPI). Also
-// renaming, which must work for playlist owners who are not administrators
-// where the server allows it.
+// renaming and playlist editing, offered exactly where the server allows them.
 import { createSource } from '../logic/provider.mjs';
 import { logging } from './host.mjs';
 const quiet = logging();
@@ -27,7 +26,7 @@ function server(userId, policy, routes, version = current) {
     const calls = [];
     const host = {
         isLogEnabled: quiet.isLogEnabled, log: quiet.log, device: { id: 'device' },
-        capabilities: { 'itemActions': true }, emit: () => {},
+        capabilities: { 'itemActions': true, 'collectionEditing': true }, emit: () => {},
         http: (url, options) => {
             const method = options.method || 'GET';
             const path = url.replace(/^https:\/\/media\.example\/jf/, '').split('?')[0];
@@ -199,6 +198,90 @@ function oldRenames() {
     });
 }
 
+// 10.9+ lets only a playlist's owner and the users it is shared with to edit
+// change it through /Playlists/{id}; administrators are not exempt. The share
+// lookup answers 404 for a playlist the user can see but is not on the list
+// of: another user's public playlist, or a library .m3u. Jellyfin's item DTO
+// carries no OwnerUserId, so the lookup is all there is to go on.
+function sharedRenames() {
+    const playlist = { Id: 'list', Name: 'Theirs', Type: 'Playlist', Overview: 'Kept' };
+    const unshared = () => respond('User permissions not found', 404);
+    const refused = () => respond({}, 403);
+    const admin = server('admin', { IsAdministrator: true }, {
+        'GET /Items/list': playlist, 'GET /Playlists/list/Users/admin': unshared,
+        'POST /Playlists/list': refused, 'DELETE /Playlists/list/Items': refused,
+        'POST /Items/list': () => respond(undefined, 204)
+    });
+    const editor = server('editor', { IsAdministrator: false }, {
+        'GET /Items/list': playlist, 'GET /Playlists/list/Users/editor': { UserId: 'editor', CanEdit: true },
+        'POST /Playlists/list': () => respond(undefined, 204), 'POST /Items/list': refused
+    });
+    const stranger = server('stranger', { IsAdministrator: false }, {
+        'GET /Items/list': playlist, 'GET /Playlists/list/Users/stranger': unshared,
+        'POST /Playlists/list': refused, 'POST /Items/list': refused
+    });
+    const sharedAdmin = server('admin', { IsAdministrator: true }, {
+        'GET /Items/list': playlist, 'GET /Playlists/list/Users/admin': { UserId: 'admin', CanEdit: true },
+        'POST /Playlists/list': () => respond(undefined, 204), 'POST /Items/list': () => respond(undefined, 204)
+    });
+    const rename = (f, newName) => f.source.runItemAction({ action: 'rename', itemId: 'list', itemType: 'Playlist',
+        newName: newName }, f.host);
+    return admin.source.itemActions({ itemId: 'list' }, admin.host).then(menu => {
+        check(menu.actions.some(a => a.id === 'rename'), 'an administrator may rename a playlist not shared with them');
+        return rename(admin, 'Ours');
+    }).then(result => {
+        const sent = mutations(admin.calls);
+        check(result.changed && sent.length === 1 && sent[0].path === '/Items/list' && sent[0].body.Name === 'Ours'
+            && sent[0].body.Overview === 'Kept',
+            'an administrator renames a playlist not shared with them through the metadata editor, not /Playlists/{id}');
+        return admin.source.collectionInfo({ containerId: 'list' }, admin.host);
+    }).then(info => {
+        check(!info.removable && info.moveMode === 'none',
+            'an administrator is not offered removing or moving entries of a playlist not shared with them');
+        return fails(() => admin.source.collectionRemove({ containerId: 'list', entryId: 'entry' }, admin.host),
+            'permission_denied');
+    }).then(() => {
+        check(mutations(admin.calls).length === 1, 'a refused entry removal sends nothing');
+        return editor.source.itemActions({ itemId: 'list' }, editor.host);
+    }).then(menu => {
+        check(menu.actions.some(a => a.id === 'rename'), 'a user the playlist is shared with to edit may rename it');
+        return rename(editor, 'Shared');
+    }).then(result => {
+        const sent = mutations(editor.calls);
+        check(result.changed && sent.length === 1 && sent[0].path === '/Playlists/list'
+            && JSON.stringify(sent[0].body) === '{"Name":"Shared"}', 'a CanEdit user renames through /Playlists/{id}');
+        return stranger.source.itemActions({ itemId: 'list' }, stranger.host);
+    }).then(menu => {
+        check(!menu.actions.some(a => a.id === 'rename'),
+            'a user who neither may edit a playlist nor administers the server is not offered rename');
+        return fails(() => rename(stranger, 'Mine'), 'permission_denied');
+    }).then(() => {
+        check(mutations(stranger.calls).length === 0, 'a refused playlist rename sends nothing');
+        return rename(sharedAdmin, 'Both');
+    }).then(() => {
+        const sent = mutations(sharedAdmin.calls);
+        check(sent.length === 1 && sent[0].path === '/Playlists/list',
+            'an administrator who may edit a playlist renames it through /Playlists/{id}');
+    });
+}
+
+// Before 10.9 there is no share list to ask, and the server checks nothing:
+// the owner, an administrator, or an item that says it may be edited may.
+function oldEditing() {
+    const playlist = { Id: 'list', Name: 'Old', Type: 'Playlist' };
+    const admin = server('admin', { IsAdministrator: true }, { 'GET /Users/admin/Items/list': playlist }, old);
+    const viewer = server('viewer', { IsAdministrator: false }, { 'GET /Users/viewer/Items/list': playlist }, old);
+    const editable = server('viewer', { IsAdministrator: false },
+        { 'GET /Users/viewer/Items/list': Object.assign({ CanEditItems: true }, playlist) }, old);
+    const lookups = f => f.calls.filter(call => /^\/Playlists\/list\/Users\//.test(call.path)).length;
+    return Promise.all([admin, viewer, editable].map(f => f.source.collectionInfo({ containerId: 'list' }, f.host)))
+        .then(([forAdmin, forViewer, forEditable]) => {
+            check(forAdmin.removable && !forViewer.removable && forEditable.removable,
+                'before 10.9 an administrator, or an item with edit rights, may edit a playlist and others may not');
+            check([admin, viewer, editable].every(f => lookups(f) === 0), 'before 10.9 no share lookup is sent');
+        });
+}
+
 export function routeContracts() {
     return userState(current, { views: '/UserViews', resume: '/UserItems/Resume', item: '/Items/film',
         latest: '/Items/Latest', trailers: '/Items/film/LocalTrailers', extras: '/Items/film/SpecialFeatures',
@@ -211,5 +294,5 @@ export function routeContracts() {
         .then(() => quickConnect(old, 'GET'))
         .then(() => loginPictures(current, '/UserImage?userId=viewer&tag=tag'))
         .then(() => loginPictures(old, '/Users/viewer/Images/Primary?tag=tag&maxWidth=160'))
-        .then(renames).then(oldRenames);
+        .then(renames).then(sharedRenames).then(oldRenames).then(oldEditing);
 }

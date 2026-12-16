@@ -578,13 +578,14 @@ export function createSource(configuration, sourceHost) {
             case 'rename':
                 if (!args.newName)
                     return { pick: { kind: 'rename', itemId: args.itemId } };
-                // Playlist owners and editors rename through the playlist
-                // endpoint (10.9+). Collections, and playlists on older
-                // servers, have only the metadata editor's endpoint, which
-                // needs an administrator (the menu checks).
-                return Promise.all([routes.request(host, 'GET', '/Items/' + id), routes.current(host)]).then(([raw, modern]) => {
-                    if (raw.Type === 'Playlist' && modern)
+                // The route the menu offered: the playlist endpoint for those
+                // who may edit the playlist (10.9+), otherwise the metadata
+                // editor's, which takes the whole item from an administrator.
+                return catalogue.renameRoute(host, args.itemId).then(({ raw, route }) => {
+                    if (route === 'playlist')
                         return request(host, 'POST', '/Playlists/' + id, {}, { Name: args.newName });
+                    if (route !== 'editor')
+                        throw new Error('permission_denied');
                     raw.Name = args.newName;
                     return request(host, 'POST', '/Items/' + id, {}, raw);
                 }).then(() => ({ changed: true, itemId: args.itemId, message: 'Renamed' }));

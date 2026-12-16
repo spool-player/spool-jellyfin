@@ -160,14 +160,18 @@ Permissions are loaded only when opening an action/editor and cached per source;
 authorization failures, user-change notifications and reconnects invalidate the
 account policy. Cold menus fetch item metadata and account policy concurrently;
 collection pages load their type without re-reading unused edit permissions.
-Server-editing actions also check policy before mutation. Playlist
-editing checks the current user's granular playlist permission when supported,
-falling back conservatively to explicit item edit rights, ownership or explicit
-administrator policy on older servers. Playlist edits use opaque occurrence IDs;
-collections permit membership removal but not reordering. Playlists are renamed
-through `POST /Playlists/{id}`, which their owners and editors may use. Jellyfin
-renames a collection, and before 10.9 a playlist, only through the
-administrator-only metadata endpoint, so those renames are offered to
+Server-editing actions also check policy before mutation. On Jellyfin 10.9 and
+later only a playlist's owner and the users it is shared with to edit may change
+it through `/Playlists/{id}`, administrators included, so playlist editing asks
+for the current user's share (`/Playlists/{id}/Users/{userId}`). A playlist the
+user can see but is not shared with, such as another user's public playlist or a
+library `.m3u`, is read-only to them. Servers before 10.9 have no shares and
+check nothing, so there explicit item edit rights, ownership or administrator
+policy decide. Playlist edits use opaque occurrence IDs; collections permit
+membership removal but not reordering. Those who may edit a playlist rename it
+through `POST /Playlists/{id}`. Everything else Jellyfin renames only through
+the administrator-only metadata endpoint: collections, playlists before 10.9,
+and playlists not shared with an administrator, so those renames are offered to
 administrators alone. Start/progress reports
 reuse a source-owned encoded queue snapshot, preserving duplicates without
 re-serializing every entry on unchanged progress. Each revision is validated
