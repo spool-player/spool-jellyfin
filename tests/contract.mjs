@@ -8,6 +8,7 @@ import { createSource, normalizeServer } from '../logic/provider.mjs';
 import { translate, connect } from '../logic/events.mjs';
 import { deviceProfile } from '../logic/profile.mjs';
 import { item } from '../logic/items.mjs';
+import { accountKeyContracts } from './account-key.mjs';
 import { catalogueContracts } from './catalogue.mjs';
 import { settingsContracts } from './settings.mjs';
 import { remoteContracts } from './remote.mjs';
@@ -439,7 +440,7 @@ export function run() {
     step = 'browse';
     return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
-        .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
+        .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(accountKeyContracts).then(routeContracts).then(() => {
         step = 'browse';
         return Promise.all([a.browse({ limit: 1 }, jf.host), b.browse({ limit: 1 }, jf.host)]);
     })
