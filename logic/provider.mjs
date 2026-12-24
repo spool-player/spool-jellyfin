@@ -106,6 +106,18 @@ function transportError(error) {
     return new Error(transportErrors.includes(message) ? message : 'network_error');
 }
 
+// The tracks a converted stream has: its address tells the server's encoder.
+// A subtitle is left out of it when none is drawn or embedded.
+function sentTracks(parameters) {
+    const number = name => {
+        const found = parameters.find(parameter => parameter.key === name);
+        return found && /^\d+$/.test(found.value) ? Number(found.value) : undefined;
+    };
+    const audio = number('audiostreamindex');
+    const subtitle = number('subtitlestreamindex');
+    return { audio: audio, subtitle: subtitle === undefined && audio !== undefined ? -1 : subtitle };
+}
+
 export function createSource(configuration, sourceHost) {
     const server = configuration.server ? normalizeServer(configuration.server) : '';
     const device = sourceHost.device || {};
@@ -457,6 +469,7 @@ export function createSource(configuration, sourceHost) {
                     return reject(new Error('selected_variant_unavailable'));
                 let url;
                 let playMethod;
+                let sent = {};
                 const tracks = mediaStreams(source.MediaStreams);
                 const copy = !args.forceTranscode && canCopySource(source, tracks, args, local);
                 const playSessionId = id(info.PlaySessionId) || '';
@@ -488,6 +501,7 @@ export function createSource(configuration, sourceHost) {
                                 throw new Error('selected_variant_unplayable');
                             url = mediaHref(negotiated, copy ? {} : { allowvideostreamcopy: false, enableautostreamcopy: false });
                             playMethod = directStream || videoCopy ? 'DirectStream' : 'Transcode';
+                            sent = sentTracks(negotiated.parameters);
                             break;
                         } catch (error) {
                             failure = error;
@@ -509,6 +523,7 @@ export function createSource(configuration, sourceHost) {
                         { enabled: args.videoPreviews === true, available: Boolean(preview), playMethod: playMethod });
                 const result = Object.assign({ url: url, headers: { Authorization: authorization() }, variantId: source.Id,
                     playSessionId: playSessionId, playMethod: playMethod,
+                    audioStreamIndex: sent.audio, subtitleStreamIndex: sent.subtitle,
                     container: typeof source.Container === 'string' ? source.Container.split(',')[0] : '',
                     streams: tracks.filter(hasStreamIndex).map(playbackStream),
                     segments: live ? [] : skip, trickplay: preview }, live ? { live: true }

@@ -258,6 +258,20 @@ function playback() {
             negotiate({ Id: 'edition', TranscodingUrl: hls, SupportsTranscoding: false });
             return fails(resolve, 'selected_variant_unplayable');
         }).then(() => {
+            const converted = '/Videos/film/master.m3u8?VideoCodec=h264&AudioStreamIndex=2';
+            negotiate({ Id: 'edition', TranscodingUrl: converted + '&SubtitleStreamIndex=5&SubtitleMethod=Encode' });
+            return resolve({ audioStreamIndex: 1, subtitleStreamIndex: -1 }).then(result => {
+                check(result.audioStreamIndex === 2 && result.subtitleStreamIndex === 5,
+                    'the tracks in a converted stream are those the server says, not those asked for');
+                negotiate({ Id: 'edition', TranscodingUrl: converted });
+                return resolve({ subtitleStreamIndex: 5 });
+            }).then(result => {
+                check(result.audioStreamIndex === 2 && result.subtitleStreamIndex === -1, 'no subtitle in the stream is said too');
+                negotiate({ Id: 'edition', TranscodingUrl: '/Videos/film/master.m3u8?VideoCodec=h264' });
+                return resolve({ audioStreamIndex: 1, subtitleStreamIndex: 5 });
+            }).then(result => check(result.audioStreamIndex === undefined && result.subtitleStreamIndex === undefined,
+                'a server that does not say is not spoken for'));
+        }).then(() => {
             negotiate({ Id: 'edition', TranscodingUrl: '/Videos/film/master.m3u8?VideoCodec=hevc' });
             return fails(() => resolve({ videoCodecs: ['h264'], restrictVideoCodecs: true }), 'selected_variant_unplayable');
         }).then(() => {
