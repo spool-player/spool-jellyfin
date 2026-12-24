@@ -51,8 +51,9 @@ export function deviceProfile(context, inLocalNetwork) {
             Condition: 'LessThanEqual', Property: 'Height', Value: String(height), IsRequired: true
         }] }] : [],
         // Qt's engine has no Array.prototype.flatMap.
+        // Broadcast subtitles only play from the file itself; a conversion draws them.
         SubtitleProfiles: [].concat(...subtitleFormats.map(f => [{ Format: f, Method: 'Embed' },
-            { Format: f, Method: 'External' }])),
+            { Format: f, Method: 'External' }]), { Format: 'dvbsub', Method: 'Embed' }),
         ResponseProfiles: []
     };
 }

@@ -291,7 +291,12 @@ function playback() {
                     && result.segments[1].type === 'Outro' && result.segments[1].endTicks === '9223372036854775807',
                     'wrong-item previews and invalid marker ranges are dropped, with exact intro and credits ticks preserved');
                 const call = f.calls.filter(call => call.path.endsWith('/PlaybackInfo')).pop();
-                check(JSON.parse(call.options.body).SubtitleStreamIndex === -1, 'subtitle Off is negotiated as its explicit native index');
+                const asked = JSON.parse(call.options.body);
+                check(asked.SubtitleStreamIndex === -1, 'subtitle Off is negotiated as its explicit native index');
+                check(asked.AudioStreamIndex === 2 && asked.MediaSourceId === 'edition',
+                    'the chosen audio is negotiated with the edition its index belongs to');
+                check(asked.DeviceProfile.SubtitleProfiles.some(p => p.Format === 'dvbsub' && p.Method === 'Embed'),
+                    'naming a broadcast subtitle does not turn direct play into a conversion');
                 preview.Id = 'film';
                 preview.Trickplay.edition[320] = Object.assign({}, tile, { TileWidth: 2147483648 });
                 markers = reply({ Items: {} });
