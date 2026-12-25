@@ -185,6 +185,7 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
                 // its encoded form avoids walking every item on each progress
                 // report while preserving the complete server-facing payload.
                 nextQueue = Object.freeze({ revision: snapshot.revision, items: wireSnapshot(items), length: items.length,
+                    entryIds: Object.freeze(snapshot.items.map(row => row.entryId)),
                     mediaTypes: Object.freeze(snapshot.items.map(row => row.mediaType)) });
             }
         }
@@ -195,8 +196,11 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
         queue = nextQueue;
         if (args.queueIndex !== undefined)
             queueIndex = args.queueIndex;
-        return queue ? { NowPlayingQueue: queue.items, PlaylistIndex: args.queueIndex,
-            PlaylistLength: queue.length } : {};
+        if (!queue)
+            return {};
+        const entryId = args.queueIndex !== undefined ? queue.entryIds[args.queueIndex] : undefined;
+        return Object.assign({ NowPlayingQueue: queue.items, PlaylistIndex: args.queueIndex,
+            PlaylistLength: queue.length }, entryId !== undefined ? { PlaylistItemId: entryId } : {});
     }
     function nextMediaType(args) {
         const index = Number.isInteger(args.queueIndex) ? args.queueIndex : queueIndex;

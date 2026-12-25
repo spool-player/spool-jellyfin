@@ -464,7 +464,20 @@ function watchStateContracts() {
                 .then(() => queued.report(Object.assign({ event: 'stop', transition: 'advance' }, base), fixture.host))
                 .then(() => check(fixture.calls[1].path === '/Sessions/Playing/Stopped'
                     && fixture.calls[1].body.NextMediaType === 'Audio',
-                    'advance stop derives NextMediaType from the next queue item'));
+                    'advance stop derives NextMediaType from the next queue item'))
+                .then(() => {
+                    const nextFixture = server({
+                        'GET /System/Info/Public': { Version: '10.10.0' },
+                        'GET /Shows/NextUp': { Items: [], TotalRecordCount: 0 }
+                    });
+                    const expectedCutoff = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
+                    return source.nextUp({ limit: 10 }, nextFixture.host).then(() => {
+                        const call = nextFixture.calls.find(c => c.path === '/Shows/NextUp');
+                        check(call && call.url.includes('EnableResumable=false')
+                            && call.url.includes('NextUpDateCutoff=' + expectedCutoff),
+                            'nextUp excludes resumable episodes and applies the 365-day cutoff');
+                    });
+                });
         });
 }
 

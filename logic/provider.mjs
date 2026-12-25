@@ -381,7 +381,11 @@ export function createSource(configuration, sourceHost) {
         episodes: (args, host) => list(host, '/Shows/' + segment(args.seriesId) + '/Episodes', args,
             { SeasonId: args.seasonId, Fields: fields + ',MediaSources' }),
         resume: (args, host) => list(host, '/UserItems/Resume', args, { MediaTypes: 'Video' }),
-        nextUp: (args, host) => list(host, '/Shows/NextUp', args),
+        // Match jellyfin-web: keep half-watched episodes in Continue Watching and drop abandoned shows after 365 days.
+        nextUp: (args, host) => list(host, '/Shows/NextUp', args, {
+            EnableResumable: false,
+            NextUpDateCutoff: new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10)
+        }),
         latest: (args, host) => {
             const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit || 24 : 24, 1), 100);
             return routes.request(host, 'GET', '/Items/Latest', { ParentId: args.parentId, Limit: limit,
