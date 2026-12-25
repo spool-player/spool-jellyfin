@@ -207,6 +207,7 @@ export function translate(message, emit) {
 export function connect(host, url, headers, invalidatePolicy, outboundEnabled = false) {
     let socket = null;
     let stopped = false;
+    let connected = false;
     let failures = 0;
     let keepAlive = 30;
     // Only the newest keep-alive loop runs: the server may ask again, and a
@@ -269,8 +270,12 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
                 return;
             if (invalidatePolicy)
                 invalidatePolicy();
+            const reconnected = connected || failures > 0;
+            connected = true;
             failures = 0;
             host.emit('group', { type: 'connected' });
+            if (reconnected)
+                host.emit('userStateStale', {});
         };
         connection.onmessage = text => {
             if (!current())

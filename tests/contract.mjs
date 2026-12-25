@@ -872,7 +872,19 @@ export function run() {
                 check(sent.filter(m => m.MessageType === 'KeepAlive').length === 3, 'one keep-alive loop at a time');
                 socket.onclose();
                 check(wake.length === 2, 'a dropped socket waits before reconnecting');
-                stop();
+                const staleBefore = events.filter(e => e[0] === 'userStateStale').length;
+                check(staleBefore === 0, 'initial socket open does not emit userStateStale');
+                const reconnectWake = wake;
+                wake = [];
+                reconnectWake.forEach(resolve => resolve());
+                return Promise.resolve().then(() => null).then(() => {
+                    check(sockets.length === 2, 'reconnect opens a fresh socket');
+                    sockets[1].onopen();
+                    const stale = events.filter(e => e[0] === 'userStateStale');
+                    check(stale.length === 1 && JSON.stringify(stale[0][1]) === '{}',
+                        'reconnecting after a break emits userStateStale');
+                    stop();
+                });
             });
         });
 }
