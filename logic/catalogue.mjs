@@ -220,7 +220,15 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
         nextMediaType: nextMediaType,
         search: (args, host) => {
             const limit = boundedLimit(args, 100);
-            const parameters = { SearchTerm: args.query, Recursive: true, EnableTotalRecordCount: false };
+            const parameters = { SearchTerm: args.query, Recursive: true };
+            if (Array.isArray(args.includeItemTypes)) {
+                const types = args.includeItemTypes
+                    .filter(type => typeof type === 'string' && /^[A-Za-z0-9]+$/.test(type));
+                if (types.length === 0)
+                    return Promise.resolve({ items: [], cursor: null, total: 0, exhausted: true });
+                return list(host, '/Items', args, Object.assign({}, parameters, { IncludeItemTypes: types.join(',') }));
+            }
+            parameters.EnableTotalRecordCount = false;
             return Promise.all([
                 list(host, '/Items', { limit: limit }, Object.assign({}, parameters, { IncludeItemTypes: 'Series' })),
                 list(host, '/Items', { limit: limit }, Object.assign({}, parameters, {

@@ -31,6 +31,9 @@
     "remoteTargets",
     "liveTv"
   ],
+  "optionalCapabilities": [
+    "searchItemTypes"
+  ],
   "ui": {
     "login": "ui/Login.qml",
     "picker": "ui/Picker.qml",
