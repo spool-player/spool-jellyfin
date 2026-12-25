@@ -444,6 +444,23 @@ function watchStateContracts() {
         }).then(() => {
             check(fixture.calls.length === 1 && fixture.calls[0].path === '/Sessions/Playing/Stopped',
                 'unknown transition words behave as absent');
+            fixture.calls.length = 0;
+            return source.report(Object.assign({ event: 'stop', transition: 'advance' }, base), fixture.host);
+        }).then(() => {
+            check(fixture.calls[0].path === '/Sessions/Playing/Stopped'
+                && fixture.calls[0].body.NextMediaType === 'Video',
+                'advance stop without queue sends NextMediaType Video');
+            const queued = account('ua', 'token', { playbackQueueReporting: true });
+            const queue = { revision: 'r1', items: [
+                { itemId: 'film', mediaType: 'video', entryId: 'e0' },
+                { itemId: 'song', mediaType: 'audio', entryId: 'e1' }
+            ] };
+            fixture.calls.length = 0;
+            return queued.report(Object.assign({ event: 'start', queue: queue, queueIndex: 0 }, base), fixture.host)
+                .then(() => queued.report(Object.assign({ event: 'stop', transition: 'advance' }, base), fixture.host))
+                .then(() => check(fixture.calls[1].path === '/Sessions/Playing/Stopped'
+                    && fixture.calls[1].body.NextMediaType === 'Audio',
+                    'advance stop derives NextMediaType from the next queue item'));
         });
 }
 

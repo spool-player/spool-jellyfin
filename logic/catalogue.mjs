@@ -6,6 +6,7 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
     let policy = null;
     let policyGeneration = 0;
     let queue = null;
+    let queueIndex = undefined;
     function invalidate() {
         policy = null;
         ++policyGeneration;
@@ -183,7 +184,8 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
                 // Membership is immutable until its revision changes. Reusing
                 // its encoded form avoids walking every item on each progress
                 // report while preserving the complete server-facing payload.
-                nextQueue = Object.freeze({ revision: snapshot.revision, items: wireSnapshot(items), length: items.length });
+                nextQueue = Object.freeze({ revision: snapshot.revision, items: wireSnapshot(items), length: items.length,
+                    mediaTypes: Object.freeze(snapshot.items.map(row => row.mediaType)) });
             }
         }
         if (args.queueIndex !== undefined && (!Number.isInteger(args.queueIndex) || args.queueIndex < 0
@@ -191,8 +193,15 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
             throw new Error('invalid_queue');
         // Invalid queue arguments must not replace the snapshot used by later progress.
         queue = nextQueue;
+        if (args.queueIndex !== undefined)
+            queueIndex = args.queueIndex;
         return queue ? { NowPlayingQueue: queue.items, PlaylistIndex: args.queueIndex,
             PlaylistLength: queue.length } : {};
+    }
+    function nextMediaType(args) {
+        const index = Number.isInteger(args.queueIndex) ? args.queueIndex : queueIndex;
+        const next = queue && Number.isInteger(index) ? (queue.mediaTypes[index + 1] || queue.mediaTypes[index]) : undefined;
+        return next === 'audio' ? 'Audio' : 'Video';
     }
     function boundedLimit(args, maximum) {
         return Math.min(maximum, Math.max(1, Number.isInteger(args.limit) ? args.limit : maximum));
@@ -204,6 +213,7 @@ export function createCatalogue({ request, list, userRecord, routes, segment, ca
         renameRoute: (host, id) => Promise.all([rawItem(host, id), userPolicy(host)])
             .then(([raw, p]) => renameVia(host, raw, p).then(route => ({ raw: raw, route: route }))),
         queueFields: queueFields,
+        nextMediaType: nextMediaType,
         search: (args, host) => {
             const limit = boundedLimit(args, 100);
             const parameters = { SearchTerm: args.query, Recursive: true, EnableTotalRecordCount: false };

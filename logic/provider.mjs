@@ -536,6 +536,7 @@ export function createSource(configuration, sourceHost) {
                 SubtitleStreamIndex: subtitleIndex(args.subtitleStreamIndex),
                 CanSeek: !live, Failed: Boolean(args.failed)
             }, live && live.liveStreamId ? { LiveStreamId: live.liveStreamId } : {},
+            args.event === 'stop' && args.transition === 'advance' ? { NextMediaType: catalogue.nextMediaType(args) } : {},
             args.repeatMode && args.event !== 'stop' ? {
                 RepeatMode: args.repeatMode, PlaybackOrder: args.shuffled ? 'Shuffle' : 'Default'
             } : {}, catalogue.queueFields(args)));
