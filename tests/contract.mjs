@@ -360,6 +360,42 @@ function previewContracts() {
     });
 }
 
+function containerWatchedContracts() {
+    step = 'container watched state and unplayed counts';
+    const partial = item({ Id: 's1', Type: 'Series', ChildCount: 3, RecursiveItemCount: 40,
+        UserData: { Played: false, UnplayedItemCount: 12 } });
+    check(!partial.played && partial.unplayedCount === 12 && partial.childCount === 3,
+        'series exposes remaining episode count without altering childCount');
+    const done = item({ Id: 's2', Type: 'Series', ChildCount: 3, RecursiveItemCount: 40,
+        UserData: { Played: true, UnplayedItemCount: 0 } });
+    check(done.played && done.unplayedCount === 0, 'fully watched series keeps tick and zero unplayedCount');
+    for (const type of ['Season', 'BoxSet']) {
+        const box = item({ Id: 'b-' + type, Type: type, RecursiveItemCount: 8,
+            UserData: { Played: false, UnplayedItemCount: 3 } });
+        check(!box.played && box.unplayedCount === 3, type + ' reports unplayedCount when countable');
+    }
+    for (const type of ['Series', 'Season', 'BoxSet', 'Playlist']) {
+        const empty = item({ Id: 'e-' + type, Type: type, ChildCount: 1, RecursiveItemCount: 0,
+            UserData: { Played: true, UnplayedItemCount: 0 } });
+        check(!empty.played && empty.unplayedCount === undefined,
+            'empty ' + type + ' clears false played mark and omits unplayedCount');
+        const missing = item({ Id: 'm-' + type, Type: type, UserData: { Played: true, UnplayedItemCount: 0 } });
+        check(!missing.played && missing.unplayedCount === undefined,
+            type + ' without RecursiveItemCount clears false played mark and omits unplayedCount');
+    }
+    for (const bad of [undefined, null, -1, 1.5, '3', true]) {
+        const unknown = item({ Id: 'u1', Type: 'Series', RecursiveItemCount: 10,
+            UserData: { Played: true, UnplayedItemCount: bad } });
+        check(unknown.played && unknown.unplayedCount === undefined,
+            'malformed or missing UnplayedItemCount is omitted while valid played survives');
+    }
+    for (const type of ['Movie', 'Episode']) {
+        const leaf = item({ Id: 'l-' + type, Type: type, UserData: { Played: true, UnplayedItemCount: 0 } });
+        check(leaf.played && leaf.unplayedCount === undefined,
+            type + ' keeps played flag without RecursiveItemCount and never emits unplayedCount');
+    }
+}
+
 export function run() {
     step = 'inherited artwork owners';
     const inherited = { Id: 'episode', Type: 'Episode', SeriesId: 'series',
@@ -438,7 +474,7 @@ export function run() {
 
     step = 'browse';
     return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
-        .then(capabilityAvailability).then(baselineRepairs).then(catalogueContracts)
+        .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
         step = 'browse';
         return Promise.all([a.browse({ limit: 1 }, jf.host), b.browse({ limit: 1 }, jf.host)]);

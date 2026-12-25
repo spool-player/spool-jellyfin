@@ -105,19 +105,29 @@ export function programme(raw) {
     return cell;
 }
 
+const containerTypes = new Set(['Series', 'Season', 'BoxSet', 'Playlist']);
+
 export function item(raw, features = {}) {
     if (!raw || !id(raw.Id))
         throw new Error('missing_id');
     const user = raw.UserData || {};
     const images = raw.ImageTags || {};
     const backdrops = array(raw.BackdropImageTags);
+    const type = text(raw.Type) || 'Folder';
+    const container = containerTypes.has(type);
+    const countable = number(raw.RecursiveItemCount) > 0;
     const result = {
-        id: raw.Id, title: text(raw.Name), sortName: text(raw.SortName), type: text(raw.Type) || 'Folder',
+        id: raw.Id, title: text(raw.Name), sortName: text(raw.SortName), type: type,
         entryId: typeof raw.PlaylistItemId === 'string' ? id(raw.PlaylistItemId)
             : Number.isSafeInteger(raw.PlaylistItemId) ? String(raw.PlaylistItemId) : undefined,
         overview: text(raw.Overview), year: number(raw.ProductionYear),
         runtimeTicks: ticks(raw.RunTimeTicks), resumeTicks: ticks(user.PlaybackPositionTicks),
-        favorite: user.IsFavorite === true, played: user.Played === true, playCount: number(user.PlayCount),
+        favorite: user.IsFavorite === true,
+        // Empty containers (zero countable episodes) must not show a watched mark or a 0 count.
+        played: container ? countable && user.Played === true : user.Played === true,
+        unplayedCount: container && countable && Number.isSafeInteger(user.UnplayedItemCount)
+            && user.UnplayedItemCount >= 0 ? user.UnplayedItemCount : undefined,
+        playCount: number(user.PlayCount),
         datePlayed: text(user.LastPlayedDate), dateCreated: text(raw.DateCreated),
         dateUpdated: text(raw.DateLastContentAdded), premiereDate: text(raw.PremiereDate), endDate: text(raw.EndDate),
         status: text(raw.Status), childCount: number(raw.ChildCount) || number(raw.RecursiveItemCount),
