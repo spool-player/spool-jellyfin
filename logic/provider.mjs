@@ -208,7 +208,7 @@ export function createSource(configuration, sourceHost) {
 
     function list(host, path, args, parameters, positional) {
         const first = start(args);
-        const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit || 72 : 72, 1), 100);
+        const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit || 72 : 72, 1), parameters && parameters.SearchTerm !== undefined ? 301 : 100);
         const values = Object.assign({ UserId: userId, Fields: fields, EnableImageTypes: 'Primary,Backdrop,Logo,Thumb',
             ImageTypeLimit: 1, EnableUserData: true }, parameters || {}, { StartIndex: first, Limit: limit });
         return routes.request(host, 'GET', path, values).then(result => page(result, first, limit, positional));
