@@ -515,10 +515,22 @@ export function createSource(configuration, sourceHost) {
             if (!Object.prototype.hasOwnProperty.call(endpoints, args.event))
                 throw new Error('invalid_report');
             segment(args.itemId);
+            const position = tickInteger(args.positionTicks);
             const live = liveTv.session(args.playSessionId);
-            const sent = request(host, 'POST', endpoints[args.event], {}, Object.assign({
+            const restart = args.transition === 'restart';
+            // Quality and stream restarts keep the same play: end the old server
+            // transcode without posting Stopped or a new Playing (which raises PlayCount).
+            if (args.event === 'stop' && restart) {
+                if (live)
+                    return liveTv.close(host, args.playSessionId, device.id).then(() => ({}));
+                if (args.playSessionId && (args.playMethod === 'Transcode' || args.playMethod === 'DirectStream'))
+                    return request(host, 'DELETE', '/Videos/ActiveEncodings',
+                        { DeviceId: device.id, PlaySessionId: args.playSessionId }).then(() => ({}), () => ({}));
+                return Promise.resolve({});
+            }
+            const sent = request(host, 'POST', args.event === 'start' && restart ? endpoints.progress : endpoints[args.event], {}, Object.assign({
                 ItemId: args.itemId, MediaSourceId: args.variantId, PlaySessionId: args.playSessionId,
-                PositionTicks: tickInteger(args.positionTicks), IsPaused: Boolean(args.paused),
+                PositionTicks: position, IsPaused: Boolean(args.paused),
                 IsMuted: Boolean(args.muted), VolumeLevel: args.volume, PlaybackRate: args.rate || 1,
                 PlayMethod: args.playMethod, AudioStreamIndex: audioIndex(args.audioStreamIndex),
                 SubtitleStreamIndex: subtitleIndex(args.subtitleStreamIndex),

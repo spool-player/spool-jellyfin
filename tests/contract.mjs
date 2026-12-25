@@ -396,6 +396,57 @@ function containerWatchedContracts() {
     }
 }
 
+function watchStateContracts() {
+    step = 'watch state legacy compatibility and restart transitions';
+    const source = account('ua', 'token');
+    const fixture = server({
+        'POST /Sessions/Playing': {},
+        'POST /Sessions/Playing/Progress': {},
+        'POST /Sessions/Playing/Stopped': {},
+        'DELETE /Videos/ActiveEncodings': {}
+    });
+    const base = { itemId: 'film', variantId: 'v1', playSessionId: 'old-session', playMethod: 'Transcode',
+        positionTicks: '1000', paused: false, muted: false, volume: 80, rate: 1,
+        audioStreamIndex: 1, subtitleStreamIndex: -1 };
+    const legacyExpected = JSON.stringify({
+        ItemId: 'film', MediaSourceId: 'v1', PlaySessionId: 'old-session', PositionTicks: 1000,
+        IsPaused: false, IsMuted: false, VolumeLevel: 80, PlaybackRate: 1, PlayMethod: 'Transcode',
+        AudioStreamIndex: 1, SubtitleStreamIndex: -1, CanSeek: true, Failed: false
+    });
+    return source.report(Object.assign({ event: 'start' }, base), fixture.host)
+        .then(() => source.report(Object.assign({ event: 'progress' }, base), fixture.host))
+        .then(() => source.report(Object.assign({ event: 'stop' }, base), fixture.host))
+        .then(() => {
+            check(fixture.calls.map(c => c.method + ' ' + c.path).join('|')
+                === 'POST /Sessions/Playing|POST /Sessions/Playing/Progress|POST /Sessions/Playing/Stopped',
+                'older host without optional report fields uses baseline endpoints');
+            for (const call of fixture.calls)
+                check(call.options.body === legacyExpected, 'older host report body stays byte-for-byte identical');
+            fixture.calls.length = 0;
+            return source.report(Object.assign({ event: 'stop', transition: 'restart' }, base), fixture.host);
+        }).then(() => source.report(Object.assign({ event: 'start', transition: 'restart' }, base,
+            { playSessionId: 'new-session', playMethod: 'DirectPlay' }), fixture.host))
+        .then(() => {
+            check(!fixture.calls.some(c => c.path === '/Sessions/Playing/Stopped' || c.path === '/Sessions/Playing'),
+                'quality restart makes no stopped or playing call');
+            const kill = fixture.calls.find(c => c.method === 'DELETE' && c.path === '/Videos/ActiveEncodings');
+            check(kill && kill.url.includes('PlaySessionId=old-session') && kill.url.includes('DeviceId=device-1'),
+                'quality restart still ends the old transcode on the server');
+            const resumed = fixture.calls.find(c => c.method === 'POST' && c.path === '/Sessions/Playing/Progress');
+            check(resumed && resumed.body.PlaySessionId === 'new-session' && resumed.body.PlayMethod === 'DirectPlay',
+                'quality restart updates the active session via progress');
+            fixture.calls.length = 0;
+            return source.report(Object.assign({ event: 'stop', transition: 'restart' }, base,
+                { playMethod: 'DirectPlay' }), fixture.host);
+        }).then(() => {
+            check(fixture.calls.length === 0, 'direct-play restart stop needs neither Stopped nor ActiveEncodings');
+            return source.report(Object.assign({ event: 'stop', transition: 'unknown' }, base), fixture.host);
+        }).then(() => {
+            check(fixture.calls.length === 1 && fixture.calls[0].path === '/Sessions/Playing/Stopped',
+                'unknown transition words behave as absent');
+        });
+}
+
 export function run() {
     step = 'inherited artwork owners';
     const inherited = { Id: 'episode', Type: 'Episode', SeriesId: 'series',
@@ -474,7 +525,7 @@ export function run() {
 
     step = 'browse';
     return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
-        .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(catalogueContracts)
+        .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
         step = 'browse';
         return Promise.all([a.browse({ limit: 1 }, jf.host), b.browse({ limit: 1 }, jf.host)]);
