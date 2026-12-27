@@ -116,8 +116,11 @@ export function createLiveTv({ request, userRecord, userId, page }) {
         active.add(id(selected && selected.LiveStreamId));
         const unused = new Set(array(info && info.MediaSources).filter(source => source && source.RequiresClosing === true)
             .map(source => id(source.LiveStreamId)).filter(key => key && !active.has(key)));
-        return Promise.all(Array.from(unused, key => request(host, 'POST', '/LiveStreams/Close', { LiveStreamId: key })
-            .catch(() => {})));
+        // No stop report will follow for these IDs. Stay within the host's request limit and retry here.
+        return Array.from(unused).reduce((pending, key) => {
+            const close = () => request(host, 'POST', '/LiveStreams/Close', { LiveStreamId: key });
+            return pending.then(close).catch(close).catch(() => host.log('warn', 'Unused tuner close failed', {}));
+        }, Promise.resolve());
     }
     function opened(playSessionId, source, transcoding, live) {
         if (playSessionId && source.RequiresClosing === true && id(source.LiveStreamId))
@@ -132,17 +135,21 @@ export function createLiveTv({ request, userRecord, userId, page }) {
     }
     function close(host, playSessionId, deviceId) {
         const open = sessions.get(playSessionId);
-        sessions.delete(playSessionId);
         if (!open)
             return Promise.resolve();
         const cleanup = [];
         if (open.transcoding)
             cleanup.push(request(host, 'DELETE', '/Videos/ActiveEncodings', { DeviceId: deviceId,
-                PlaySessionId: playSessionId }).then(() => {}, () => {}));
+                PlaySessionId: playSessionId }).then(() => { open.transcoding = false; }));
         if (open.liveStreamId)
             cleanup.push(request(host, 'POST', '/LiveStreams/Close', { LiveStreamId: open.liveStreamId })
-                .then(() => {}, () => {}));
-        return Promise.all(cleanup).then(() => {});
+                .then(() => { open.liveStreamId = ''; }));
+        // Wait for both acknowledgements before the host can start its retry.
+        let failure;
+        return Promise.all(cleanup.map(task => task.catch(error => { failure = error; }))).then(() => {
+            if (failure) throw failure;
+            if (sessions.get(playSessionId) === open) sessions.delete(playSessionId);
+        });
     }
 
     return { available, channels, guide, onNow, guideRange, opened, session, close, closeUnused };

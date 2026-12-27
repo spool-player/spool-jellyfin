@@ -447,7 +447,7 @@ export function createSource(configuration, sourceHost) {
                 : Promise.resolve(null);
             const markers = request(host, 'GET', '/MediaSegments/' + itemId).then(segments, () => []);
             return Promise.all([playbackInfo, details, markers, localNetwork]).then(([info, raw, skip, local]) => {
-                const reject = error => liveTv.closeUnused(host, info).then(() => { throw error; });
+                const reject = error => liveTv.closeUnused(sourceHost.http ? sourceHost : host, info).then(() => { throw error; });
                 if (!object(info) || info.ErrorCode)
                     return reject(new Error('playback_unavailable'));
                 const sources = mediaSources(info.MediaSources);
@@ -513,7 +513,7 @@ export function createSource(configuration, sourceHost) {
                     streams: tracks.filter(hasStreamIndex).map(playbackStream),
                     segments: live ? [] : skip, trickplay: preview }, live ? { live: true }
                     : playbackMetadata(source, tracks, playMethod === 'DirectPlay'));
-                return liveTv.closeUnused(host, info, source).then(() => result);
+                return liveTv.closeUnused(sourceHost.http ? sourceHost : host, info, source).then(() => result);
             });
         },
         segments: (args, host) => request(host, 'GET', '/MediaSegments/' + segment(args.itemId))
@@ -534,9 +534,11 @@ export function createSource(configuration, sourceHost) {
                     return liveTv.close(host, args.playSessionId, device.id).then(() => ({}));
                 if (args.playSessionId && (args.playMethod === 'Transcode' || args.playMethod === 'DirectStream'))
                     return request(host, 'DELETE', '/Videos/ActiveEncodings',
-                        { DeviceId: device.id, PlaySessionId: args.playSessionId }).then(() => ({}), () => ({}));
+                        { DeviceId: device.id, PlaySessionId: args.playSessionId }).then(() => ({}));
                 return Promise.resolve({});
             }
+            const release = () => liveTv.close(host, args.playSessionId, device.id).then(() => ({}));
+            if (args.event === 'stop' && session && session.reported) return release();
             const sent = request(host, 'POST', args.event === 'start' && restart ? endpoints.progress : endpoints[args.event], {}, Object.assign({
                 ItemId: args.itemId, MediaSourceId: args.variantId, PlaySessionId: args.playSessionId,
                 PositionTicks: position, IsPaused: Boolean(args.paused),
@@ -552,8 +554,10 @@ export function createSource(configuration, sourceHost) {
             if (args.event !== 'stop' || !session)
                 return sent.then(() => ({}));
             // The tuner is released even when the stop report itself fails.
-            const release = () => liveTv.close(host, args.playSessionId, device.id);
-            return sent.then(() => release().then(() => ({})), error => release().then(() => { throw error; }));
+            return sent.then(() => {
+                session.reported = true;
+                return release();
+            }, error => release().then(() => { throw error; }, () => { throw error; }));
         },
 
         favorite: (args, host) => routes.request(host, args.value ? 'POST' : 'DELETE',
