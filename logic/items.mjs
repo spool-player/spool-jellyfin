@@ -195,7 +195,7 @@ export function page(result, start, limit, features = {}, positional = false) {
     const items = rows.filter(row => row && id(row.Id)).map(row => item(row, features));
     const page = { items: items, total: total, exhausted: exhausted, cursor: exhausted ? null : String(end) };
     if (positional)
-        page.seekable = total !== null && items.length === rows.length && (rows.length > 0 || start >= total);
+        page.seekable = total !== null && items.length === rows.length && rows.length === Math.min(limit, Math.max(0, total - start));
     return page;
 }
 

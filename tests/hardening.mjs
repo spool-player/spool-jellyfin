@@ -113,7 +113,7 @@ function catalogue() {
         [{ Items: [{}, film], TotalRecordCount: 1 }, null, '2', false, false],
         [{ Items: [null, film], TotalRecordCount: '50' }, null, '2', false, false],
         [{ Items: [null, film], TotalRecordCount: 4 }, 4, '2', false, false],
-        [{ Items: [film], TotalRecordCount: 4 }, 4, '1', false, true],
+        [{ Items: [film], TotalRecordCount: 4 }, 4, '1', false, false],
         [[null, film], null, '2', false, false],
         [{ Items: [film], TotalRecordCount: 1 }, 1, null, true, true]
     ], ([body, total, cursor, exhausted, seekable]) => {
