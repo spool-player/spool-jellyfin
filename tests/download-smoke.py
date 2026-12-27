@@ -55,6 +55,8 @@ def run(directory):
             if TOKEN in self.path or f'Token="{TOKEN}"' not in self.headers.get("Authorization", ""):
                 return self.reply({}, 401)
             requests.append((self.command, path))
+            if self.command == "GET" and path == "/jf/System/Info/Public":
+                return self.reply({"Version": "10.8.13"})
             if self.command == "GET" and path == "/jf/Items":
                 return self.reply({"Items": [film], "TotalRecordCount": 1})
             if self.command == "GET" and path == "/jf/Users/u/Items/film":
