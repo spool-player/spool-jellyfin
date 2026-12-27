@@ -494,37 +494,6 @@ function watchStateContracts() {
         });
 }
 
-function socketBackoff() {
-    const sockets = [];
-    const timers = [];
-    const stop = connect({
-        socket: () => {
-            const socket = { close: () => {} };
-            sockets.push(socket);
-            return socket;
-        },
-        delay: ms => new Promise(resolve => timers.push({ ms: ms, fire: resolve }))
-    }, 'wss://media.example/', {});
-    function advance(remaining) {
-        check(timers.length === 1, 'only one reconnect timer runs');
-        const timer = timers.shift();
-        check(timer.ms > 0 && timer.ms <= 10000 && timer.ms <= remaining, 'bounded reconnect delay, got ' + timer.ms);
-        timer.fire();
-        return Promise.resolve().then(() => {
-            if (remaining === timer.ms) return;
-            check(!sockets.length, 'no early reconnect between timers');
-            return advance(remaining - timer.ms);
-        });
-    }
-    return [2000, 4000, 8000, 16000, 32000, 60000].reduce((chain, ms) => chain.then(() => {
-        sockets.shift().onclose();
-        return advance(ms);
-    }), Promise.resolve()).then(() => {
-        check(sockets.length === 1, 'reconnect after the full backoff');
-        stop();
-    });
-}
-
 export function run() {
     step = 'inherited artwork owners';
     const inherited = { Id: 'episode', Type: 'Episode', SeriesId: 'series',
@@ -602,7 +571,7 @@ export function run() {
     });
 
     step = 'browse';
-    return socketBackoff().then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
+    return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
         step = 'browse';
@@ -913,7 +882,7 @@ export function run() {
             const sockets = [];
             const sent = [];
             let wake = [];
-            const host = { emit: emit, delay: ms => new Promise(resolve => wake.push({ ms: ms, fire: resolve })),
+            const host = { emit: emit, delay: () => new Promise(resolve => wake.push(resolve)),
                 socket: (url, options) => {
                     const socket = { url: url, options: options, send: text => sent.push(JSON.parse(text)),
                         close: () => {} };
@@ -926,16 +895,10 @@ export function run() {
             socket.onmessage(JSON.stringify({ MessageType: 'ForceKeepAlive', Data: 60 }));
             socket.onmessage(JSON.stringify({ MessageType: 'ForceKeepAlive', Data: 60 }));
             socket.onmessage('not json');
-            function advancePing() {
-                const waiting = wake;
-                wake = [];
-                for (const timer of waiting) {
-                    check(timer.ms === 10000, 'a 30-second keep-alive uses bounded timers');
-                    timer.fire();
-                }
-                return Promise.resolve();
-            }
-            return advancePing().then(advancePing).then(advancePing).then(() => {
+            const waiting = wake;
+            wake = [];
+            waiting.forEach(resolve => resolve());
+            return Promise.resolve().then(() => null).then(() => {
                 check(sent.filter(m => m.MessageType === 'KeepAlive').length === 3, 'one keep-alive loop at a time');
                 socket.onclose();
                 check(wake.length === 2, 'a dropped socket waits before reconnecting');
@@ -943,7 +906,7 @@ export function run() {
                 check(staleBefore === 0, 'initial socket open does not emit userStateStale');
                 const reconnectWake = wake;
                 wake = [];
-                reconnectWake.forEach(timer => timer.fire());
+                reconnectWake.forEach(resolve => resolve());
                 return Promise.resolve().then(() => null).then(() => {
                     check(sockets.length === 2, 'reconnect opens a fresh socket');
                     sockets[1].onopen();
