@@ -111,11 +111,19 @@ export function createLiveTv({ request, userRecord, userId, page }) {
     // Open streams by PlaySessionId, so stop can release the tuner or
     // transcode behind them; zapping stops one channel before the next.
     const sessions = new Map();
-    function opened(playSessionId, source, transcoding) {
+    function closeUnused(host, info, selected) {
+        const active = new Set(Array.from(sessions.values(), session => session.liveStreamId));
+        active.add(id(selected && selected.LiveStreamId));
+        const unused = new Set(array(info && info.MediaSources).filter(source => source && source.RequiresClosing === true)
+            .map(source => id(source.LiveStreamId)).filter(key => key && !active.has(key)));
+        return Promise.all(Array.from(unused, key => request(host, 'POST', '/LiveStreams/Close', { LiveStreamId: key })
+            .catch(() => {})));
+    }
+    function opened(playSessionId, source, transcoding, live) {
         if (playSessionId && source.RequiresClosing === true && id(source.LiveStreamId))
-            sessions.set(playSessionId, { liveStreamId: source.LiveStreamId, transcoding: transcoding });
+            sessions.set(playSessionId, { liveStreamId: source.LiveStreamId, transcoding: transcoding, live: live });
         else if (playSessionId && transcoding)
-            sessions.set(playSessionId, { liveStreamId: '', transcoding: true });
+            sessions.set(playSessionId, { liveStreamId: '', transcoding: true, live: live });
         while (sessions.size > 16)
             sessions.delete(sessions.keys().next().value);
     }
@@ -137,5 +145,5 @@ export function createLiveTv({ request, userRecord, userId, page }) {
         return Promise.all(cleanup).then(() => {});
     }
 
-    return { available, channels, guide, onNow, guideRange, opened, session, close };
+    return { available, channels, guide, onNow, guideRange, opened, session, close, closeUnused };
 }

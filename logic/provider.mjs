@@ -447,18 +447,21 @@ export function createSource(configuration, sourceHost) {
                 : Promise.resolve(null);
             const markers = request(host, 'GET', '/MediaSegments/' + itemId).then(segments, () => []);
             return Promise.all([playbackInfo, details, markers, localNetwork]).then(([info, raw, skip, local]) => {
+                const reject = error => liveTv.closeUnused(host, info).then(() => { throw error; });
                 if (!object(info) || info.ErrorCode)
-                    throw new Error('playback_unavailable');
+                    return reject(new Error('playback_unavailable'));
                 const sources = mediaSources(info.MediaSources);
                 const source = args.variantId ? sources.find(s => s.Id === args.variantId) : sources[0];
                 // Never swap in a different edition than the one asked for.
                 if (!source)
-                    throw new Error('selected_variant_unavailable');
+                    return reject(new Error('selected_variant_unavailable'));
                 let url;
                 let playMethod;
                 const tracks = mediaStreams(source.MediaStreams);
                 const copy = !args.forceTranscode && canCopySource(source, tracks, args, local);
                 const playSessionId = id(info.PlaySessionId) || '';
+                if (!playSessionId && source.RequiresClosing === true && id(source.LiveStreamId))
+                    return reject(new Error('playback_unavailable'));
                 if (copy && source.SupportsDirectPlay === true) {
                     url = server + '/Videos/' + itemId + '/stream?' + query({ static: true,
                         MediaSourceId: source.Id, DeviceId: device.id, PlaySessionId: playSessionId,
@@ -491,25 +494,26 @@ export function createSource(configuration, sourceHost) {
                         }
                     }
                     if (!url)
-                        throw failure;
+                        return reject(failure);
                 }
                 // A channel's source is an unending stream the server opened for this session.
                 // Other sources the server opens on request (channel plugins, say) stay ordinary
                 // videos: an opened stream alone does not make one live.
                 const live = args.itemType === 'TvChannel' || source.IsInfiniteStream === true;
-                if (live)
-                    liveTv.opened(playSessionId, source, playMethod !== 'DirectPlay');
+                if (live || source.RequiresClosing === true)
+                    liveTv.opened(playSessionId, source, playMethod !== 'DirectPlay', live);
                 const preview = args.videoPreviews && !live
                     ? trickplay(raw, source.Id, server, { Authorization: authorization() }) : undefined;
                 if (host.isLogEnabled('trace'))
                     host.log('trace', 'Jellyfin playback preview availability',
                         { enabled: args.videoPreviews === true, available: Boolean(preview), playMethod: playMethod });
-                return Object.assign({ url: url, headers: { Authorization: authorization() }, variantId: source.Id,
+                const result = Object.assign({ url: url, headers: { Authorization: authorization() }, variantId: source.Id,
                     playSessionId: playSessionId, playMethod: playMethod,
                     container: typeof source.Container === 'string' ? source.Container.split(',')[0] : '',
                     streams: tracks.filter(hasStreamIndex).map(playbackStream),
                     segments: live ? [] : skip, trickplay: preview }, live ? { live: true }
                     : playbackMetadata(source, tracks, playMethod === 'DirectPlay'));
+                return liveTv.closeUnused(host, info, source).then(() => result);
             });
         },
         segments: (args, host) => request(host, 'GET', '/MediaSegments/' + segment(args.itemId))
@@ -520,12 +524,13 @@ export function createSource(configuration, sourceHost) {
                 throw new Error('invalid_report');
             segment(args.itemId);
             const position = tickInteger(args.positionTicks);
-            const live = liveTv.session(args.playSessionId);
+            const session = liveTv.session(args.playSessionId);
+            const live = session && session.live;
             const restart = args.transition === 'restart';
             // Quality and stream restarts keep the same play: end the old server
             // transcode without posting Stopped or a new Playing (which raises PlayCount).
             if (args.event === 'stop' && restart) {
-                if (live)
+                if (session)
                     return liveTv.close(host, args.playSessionId, device.id).then(() => ({}));
                 if (args.playSessionId && (args.playMethod === 'Transcode' || args.playMethod === 'DirectStream'))
                     return request(host, 'DELETE', '/Videos/ActiveEncodings',
@@ -539,12 +544,12 @@ export function createSource(configuration, sourceHost) {
                 PlayMethod: args.playMethod, AudioStreamIndex: audioIndex(args.audioStreamIndex),
                 SubtitleStreamIndex: subtitleIndex(args.subtitleStreamIndex),
                 CanSeek: !live, Failed: Boolean(args.failed)
-            }, live && live.liveStreamId ? { LiveStreamId: live.liveStreamId } : {},
+            }, live && session.liveStreamId ? { LiveStreamId: session.liveStreamId } : {},
             args.event === 'stop' && args.transition === 'advance' ? { NextMediaType: catalogue.nextMediaType(args) } : {},
             args.repeatMode && args.event !== 'stop' ? {
                 RepeatMode: args.repeatMode, PlaybackOrder: args.shuffled ? 'Shuffle' : 'Default'
             } : {}, catalogue.queueFields(args)));
-            if (args.event !== 'stop' || !live)
+            if (args.event !== 'stop' || !session)
                 return sent.then(() => ({}));
             // The tuner is released even when the stop report itself fails.
             const release = () => liveTv.close(host, args.playSessionId, device.id);
