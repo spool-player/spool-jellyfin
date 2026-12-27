@@ -214,15 +214,20 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
     // reconnect starts over.
     let pings = 0;
     let retries = 0;
+    // Preserve the full interval and stop scheduling as soon as this loop expires.
+    function after(ms, current, action) {
+        host.delay(Math.min(ms, 10000)).then(() => {
+            if (stopped || !current()) return;
+            if (ms > 10000) after(ms - 10000, current, action);
+            else action();
+        }, () => {});
+    }
     function retry() {
         if (stopped)
             return;
         const generation = ++retries;
         failures += 1;
-        host.delay(Math.min(60, 2 ** Math.min(failures, 6)) * 1000).then(() => {
-            if (!stopped && generation === retries)
-                open();
-        }, () => {});
+        after(Math.min(60, 2 ** Math.min(failures, 6)) * 1000, () => generation === retries, open);
     }
     function dropped(connection, close) {
         if (socket !== connection)
@@ -246,11 +251,10 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
         }
     }
     function ping(connection, generation) {
-        host.delay(keepAlive * 1000).then(() => {
-            if (!stopped && socket === connection && generation === pings
-                && send(connection, { MessageType: 'KeepAlive' }))
+        after(keepAlive * 1000, () => socket === connection && generation === pings, () => {
+            if (send(connection, { MessageType: 'KeepAlive' }))
                 ping(connection, generation);
-        }, () => {});
+        });
     }
     function open() {
         if (stopped || socket)
