@@ -36,12 +36,12 @@ export function readCurrent(info) {
     });
 }
 
-export function createRoutes({ request, segment, userId }) {
+export function createRoutes({ request, segment, userId, sourceHost }) {
     // Decided once a session; a request that never arrived is retried.
     let decided = null;
     function current(host) {
         if (!decided) {
-            decided = readCurrent(request(host, 'GET', '/System/Info/Public')).catch(error => {
+            decided = readCurrent(request(sourceHost.http ? sourceHost : host, 'GET', '/System/Info/Public')).catch(error => {
                 decided = null;
                 throw error;
             });

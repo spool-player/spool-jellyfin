@@ -282,6 +282,15 @@ function oldEditing() {
         });
 }
 
+function cancelledFirstRead() {
+    const f = server('u', {}, { 'GET /Users/u/Views': { Items: [] } }, old);
+    const abandoned = Object.assign({}, f.host, { http: () => new Promise(() => {}) });
+    f.source.search({ query: 'a', limit: 2 }, abandoned);
+    const libraries = f.source.libraries({}, f.host);
+    check(f.calls.some(call => call.path === '/System/Info/Public'), 'a cancelled search cannot own the version probe');
+    return libraries.then(() => check(f.calls.some(call => call.path === '/Users/u/Views'), 'later reads use the legacy route'));
+}
+
 export function routeContracts() {
     return userState(current, { views: '/UserViews', resume: '/UserItems/Resume', item: '/Items/film',
         latest: '/Items/Latest', trailers: '/Items/film/LocalTrailers', extras: '/Items/film/SpecialFeatures',
@@ -294,5 +303,5 @@ export function routeContracts() {
         .then(() => quickConnect(old, 'GET'))
         .then(() => loginPictures(current, '/UserImage?userId=viewer&tag=tag'))
         .then(() => loginPictures(old, '/Users/viewer/Images/Primary?tag=tag&maxWidth=160'))
-        .then(renames).then(sharedRenames).then(oldRenames).then(oldEditing);
+        .then(renames).then(sharedRenames).then(oldRenames).then(oldEditing).then(cancelledFirstRead);
 }

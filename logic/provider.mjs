@@ -125,7 +125,7 @@ export function createSource(configuration, sourceHost) {
     // The account's own user record, the same on every version; the user's
     // other routes go through `routes`, which picks this server's form.
     const userRecord = () => '/Users/' + segment(userId);
-    const routes = createRoutes({ request, segment, userId });
+    const routes = createRoutes({ request, segment, userId, sourceHost });
 
     const catalogue = createCatalogue({ request, list, userRecord, routes, segment, capabilities, userId });
     const settings = createSettings({ request, userRecord, routes, capabilities, userId });
