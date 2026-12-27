@@ -271,7 +271,17 @@ function playback() {
                 return resolve({ subtitleStreamIndex: 5 });
             }).then(result => {
                 check(result.audioStreamIndex === 2 && result.subtitleStreamIndex === -1, 'no subtitle in the stream is said too');
-                negotiate({ Id: 'edition', TranscodingUrl: '/Videos/film/master.m3u8?VideoCodec=h264' });
+                negotiate({ Id: 'edition', TranscodingUrl: hls + '&SubtitleStreamIndex=-1' });
+                return resolve({ subtitleStreamIndex: 5 });
+            }).then(result => {
+                check(result.subtitleStreamIndex === -1 && result.audioStreamIndex === undefined,
+                    'an explicit Off does not depend on a delivered audio index');
+                negotiate({ Id: 'edition', TranscodingUrl: converted + '&SubtitleStreamIndex=5&SubtitleStreamIndex=6' });
+                return resolve({ subtitleStreamIndex: 5 });
+            }).then(result => {
+                check(result.audioStreamIndex === 2 && result.subtitleStreamIndex === undefined,
+                    'conflicting subtitle indexes do not confirm a burn or Off');
+                negotiate({ Id: 'edition', TranscodingUrl: hls });
                 return resolve({ audioStreamIndex: 1, subtitleStreamIndex: 5 });
             }).then(result => check(result.audioStreamIndex === undefined && result.subtitleStreamIndex === undefined,
                 'a server that does not say is not spoken for'));

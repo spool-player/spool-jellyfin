@@ -135,13 +135,12 @@ function transportError(error) {
 // The tracks a converted stream has: its address tells the server's encoder.
 // A subtitle is left out of it when none is drawn or embedded.
 function sentTracks(parameters) {
-    const number = name => {
-        const found = parameters.find(parameter => parameter.key === name);
-        return found && /^\d+$/.test(found.value) ? Number(found.value) : undefined;
-    };
-    const audio = number('audiostreamindex');
-    const subtitle = number('subtitlestreamindex');
-    return { audio: audio, subtitle: subtitle === undefined && audio !== undefined ? -1 : subtitle };
+    const index = entries => entries.length === 1 && /^\d+$/.test(entries[0].value)
+        ? audioIndex(Number(entries[0].value)) : undefined;
+    const audio = index(parameters.filter(parameter => parameter.key === 'audiostreamindex'));
+    const subtitles = parameters.filter(parameter => parameter.key === 'subtitlestreamindex');
+    const off = subtitles.length === 1 && subtitles[0].value === '-1' || !subtitles.length && audio !== undefined;
+    return { audio, subtitle: off ? -1 : index(subtitles) };
 }
 
 export function createSource(configuration, sourceHost) {
