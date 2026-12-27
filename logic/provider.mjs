@@ -31,6 +31,32 @@ const pipeLists = ['genres', 'officialRatings', 'tags', 'studioIds'];
 const audioIndex = value => Number.isInteger(value) && value >= 0 && value <= 2147483647 ? value : undefined;
 const subtitleIndex = value => value === -1 ? -1 : audioIndex(value);
 
+const conversionTypes = [
+    [/^Video(Codec|CodecTag|Profile|Level|BitDepth|Framerate)NotSupported$/, 'videoCodec'],
+    [/^Audio(Codec|Profile|SampleRate|BitDepth)NotSupported$/, 'audioCodec'],
+    [/^(ContainerBitrateExceedsLimit|(Video|Audio)BitrateNotSupported)$/, 'bitrateLimit'],
+    [/^ContainerNotSupported$/, 'container'], [/^VideoResolutionNotSupported$/, 'resolution'],
+    [/^SubtitleCodecNotSupported$/, 'subtitlesBurnedIn'], [/^AudioChannelsNotSupported$/, 'audioChannels'],
+    [/^VideoRangeTypeNotSupported$/, 'hdrFormat']
+];
+
+function conversionReasons(parameters, args, local) {
+    const limits = new Set();
+    const reasons = new Set();
+    for (const { key, value } of parameters) {
+        if (key !== 'transcodereasons')
+            continue;
+        for (const name of value.split(',').map(s => s.trim()).filter(Boolean)) {
+            const match = conversionTypes.find(([pattern]) => pattern.test(name));
+            const reason = match ? match[1] : 'other';
+            const chosen = reason === 'resolution' && (args.maxHeight || args.preferredMaxHeight)
+                || reason === 'bitrateLimit' && (args.maxBitrate || (!local && args.preferredMaxBitrate));
+            (chosen ? limits : reasons).add(reason);
+        }
+    }
+    return limits.size || reasons.size ? [...limits, ...reasons] : undefined;
+}
+
 // PlaybackInfo is the authority for the selected edition, not catalogue details.
 function playbackMetadata(media, tracks, direct) {
     const integer = (value, max) => typeof value === 'number' && Number.isInteger(value)
@@ -469,6 +495,7 @@ export function createSource(configuration, sourceHost) {
                     return reject(new Error('selected_variant_unavailable'));
                 let url;
                 let playMethod;
+                let reasons;
                 let sent = {};
                 const tracks = mediaStreams(source.MediaStreams);
                 const copy = !args.forceTranscode && canCopySource(source, tracks, args, local);
@@ -500,6 +527,7 @@ export function createSource(configuration, sourceHost) {
                                 || codecs.some(codec => codec !== 'copy' && !canDecodeVideo(args, codec)))
                                 throw new Error('selected_variant_unplayable');
                             url = mediaHref(negotiated, copy ? {} : { allowvideostreamcopy: false, enableautostreamcopy: false });
+                            reasons = conversionReasons(negotiated.parameters, args, local);
                             playMethod = directStream || videoCopy ? 'DirectStream' : 'Transcode';
                             sent = sentTracks(negotiated.parameters);
                             break;
@@ -522,7 +550,7 @@ export function createSource(configuration, sourceHost) {
                     host.log('trace', 'Jellyfin playback preview availability',
                         { enabled: args.videoPreviews === true, available: Boolean(preview), playMethod: playMethod });
                 const result = Object.assign({ url: url, headers: { Authorization: authorization() }, variantId: source.Id,
-                    playSessionId: playSessionId, playMethod: playMethod,
+                    playSessionId: playSessionId, playMethod: playMethod, conversionReasons: reasons,
                     audioStreamIndex: sent.audio, subtitleStreamIndex: sent.subtitle,
                     container: typeof source.Container === 'string' ? source.Container.split(',')[0] : '',
                     streams: tracks.filter(hasStreamIndex).map(playbackStream),

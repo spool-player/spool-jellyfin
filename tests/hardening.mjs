@@ -259,10 +259,14 @@ function playback() {
             return fails(resolve, 'selected_variant_unplayable');
         }).then(() => {
             const converted = '/Videos/film/master.m3u8?VideoCodec=h264&AudioStreamIndex=2';
-            negotiate({ Id: 'edition', TranscodingUrl: converted + '&SubtitleStreamIndex=5&SubtitleMethod=Encode' });
+            negotiate({ Id: 'edition', MediaStreams: [{ Type: 'Subtitle', Index: 5, Codec: 'dvbsub' }],
+                TranscodingUrl: converted + '&SubtitleStreamIndex=5&SubtitleMethod=Encode&TranscodeReasons=SubtitleCodecNotSupported' });
             return resolve({ audioStreamIndex: 1, subtitleStreamIndex: -1 }).then(result => {
                 check(result.audioStreamIndex === 2 && result.subtitleStreamIndex === 5,
                     'the tracks in a converted stream are those the server says, not those asked for');
+                check(result.streams.some(track => track.index === 5 && !track.external)
+                    && String(result.conversionReasons) === 'subtitlesBurnedIn',
+                    'the converted track list and reason identify the delivered broadcast subtitle');
                 negotiate({ Id: 'edition', TranscodingUrl: converted });
                 return resolve({ subtitleStreamIndex: 5 });
             }).then(result => {

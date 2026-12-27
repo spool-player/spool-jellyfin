@@ -250,7 +250,7 @@ function metadataContracts() {
         'GET /Items/film': { Id: 'film', Size: 999, RunTimeTicks: 888 }
     });
     const source = account('ua', 'token');
-    const resolve = () => source.resolve({ itemId: 'film', variantId: 'selected', positionTicks: '0',
+    const resolve = (maxHeight = 0) => source.resolve({ itemId: 'film', variantId: 'selected', positionTicks: '0', maxHeight,
         videoPreviews: false, unlimitedLocalNetwork: true }, fixture.host);
     return resolve().then(result => {
         check(result.source.bitrate === 8000000 && result.source.width === 1920 && result.source.height === 1080
@@ -260,17 +260,30 @@ function metadataContracts() {
             && result.delivery.runtimeTicks === '72000000000', 'direct playback describes the selected original');
         selected.SupportsDirectPlay = false;
         selected.SupportsDirectStream = true;
-        selected.DirectStreamUrl = '/Videos/film/stream?VideoCodec=copy';
+        selected.DirectStreamUrl = '/Videos/film/stream?VideoCodec=copy&TranscodeReasons=ContainerNotSupported';
         return resolve();
     }).then(result => {
         check(result.playMethod === 'DirectStream' && result.delivery === undefined
             && result.source.sizeBytes === '9007199254740993', 'remux retains source demand but not original delivery bytes');
+        check(String(result.conversionReasons) === 'container', 'a remux can have a reason');
         selected.SupportsDirectStream = false;
         selected.TranscodingUrl = '/Videos/film/master.m3u8?VideoCodec=h264';
         return resolve();
     }).then(result => {
         check(result.playMethod === 'Transcode' && result.delivery === undefined
             && result.source.bitrate === 8000000, 'transcoding does not claim original bitrate as actual output');
+        check(result.conversionReasons === undefined, 'no reason supplied');
+        selected.TranscodingUrl += '&transcodereasons=AudioCodecNotSupported%2CVideoResolutionNotSupported,AudioProfileNotSupported';
+        return resolve();
+    }).then(result => {
+        check(String(result.conversionReasons) === 'audioCodec,resolution', 'distinct reasons in server order');
+        return resolve(720);
+    }).then(result => {
+        check(String(result.conversionReasons) === 'resolution,audioCodec', 'chosen limit before codec');
+        selected.TranscodingUrl += ',UnknownReason,constructor';
+        return resolve();
+    }).then(result => {
+        check(String(result.conversionReasons) === 'audioCodec,resolution,other', 'never return raw server text');
         selected.SupportsDirectPlay = true;
         delete selected.Bitrate;
         delete selected.Size;
