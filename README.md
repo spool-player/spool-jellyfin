@@ -324,6 +324,9 @@ To try a checkout in Spool without releasing it, configure Spool with
 
 ## Releasing
 
+Release **0.2.25** adds **Download in browser** on supported desktops. The link includes
+your reusable sign-in key. Spool asks before opening it.
+
 Release **0.2.18** needs a Spool build that knows the `liveTv` capability; older
 builds refuse the package and keep the provider they have. Publish it in the
 store under the 0.2.17 entry's `releases`, with `requires: ["liveTv"]`, so older
