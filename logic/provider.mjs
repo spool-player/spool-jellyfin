@@ -149,7 +149,7 @@ export function createSource(configuration, sourceHost) {
     const token = configuration.token || '';
     const userId = configuration.userId || '';
 
-    const declared = ["search", "searchItemTypes", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "groupPlayback", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets", "liveTv"];
+    const declared = ["search", "searchItemTypes", "browserDownload", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "groupPlayback", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets", "liveTv"];
     const capabilities = {};
     for (const id of declared) {
         if (sourceHost.capabilities && sourceHost.capabilities[id] === true)
@@ -166,7 +166,7 @@ export function createSource(configuration, sourceHost) {
 
     const catalogue = createCatalogue({ request, list, userRecord, routes, segment, capabilities, userId });
     const settings = createSettings({ request, userRecord, routes, capabilities, userId });
-    const downloads = createDownloads({ request, userRecord, routes, userId, device, server, authorization, query, segment });
+    const downloads = createDownloads({ request, userRecord, routes, userId, device, server, token, authorization, query, segment });
     const remote = createRemote({ request, routes, item, userId, device, capabilities, server, trickplay,
         authorization, emit: sourceHost.emit });
     const liveTv = createLiveTv({ request, userRecord, userId, page });
@@ -449,6 +449,7 @@ export function createSource(configuration, sourceHost) {
                 headers: { Authorization: authorization() }
             });
         },
+        browserDownload: (args, host) => downloads.download({ itemId: args.itemId, mode: 'original' }, host, true),
         download: downloads.download,
         downloadRelease: downloads.downloadRelease,
 

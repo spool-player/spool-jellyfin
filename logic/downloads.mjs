@@ -82,7 +82,7 @@ export function createDownloads(options) {
         });
     }
 
-    function download(args, host) {
+    function download(args, host, browser) {
         if (args.mode !== 'original' && args.mode !== 'transcoded')
             throw new Error('invalid_download_mode');
         const itemPath = segment(args.itemId);
@@ -102,6 +102,14 @@ export function createDownloads(options) {
             const policy = user.Policy || {};
             if (policy.EnableContentDownloading !== true)
                 throw new Error('download_forbidden');
+            if (browser) {
+                if (raw.CanDownload === false || !['Video', 'Audio'].includes(raw.MediaType) || raw.IsFolder
+                    || raw.IsVirtualItem || raw.LocationType === 'Virtual' || raw.PartCount > 1
+                    || !mediaSources(raw.MediaSources).some(source => source.Protocol === 'File'
+                        && !source.IsRemote && !source.IsInfiniteStream && !source.LiveStreamId))
+                    throw new Error('download_unavailable');
+                return { url: server + '/Items/' + itemPath + '/Download?' + query({ api_key: options.token }), signedIn: true };
+            }
             if (raw.MediaType !== 'Video' || raw.IsFolder || raw.IsVirtualItem || raw.LocationType === 'Virtual')
                 throw new Error('download_unavailable');
             if (args.mode === 'transcoded' && (policy.EnableMediaPlayback === false

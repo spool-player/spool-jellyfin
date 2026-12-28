@@ -59,7 +59,10 @@ export function downloadContracts() {
     const args = { itemId: 'film', mode: 'transcoded', variantId: 'theatrical', maxBitrate: 3000000, maxHeight: 720 };
     let first;
     sources = [null, { Name: 'Missing identity' }, ...sources];
-    return source.download({ itemId: 'film', mode: 'original' }, host).then(result => {
+    return source.browserDownload({ itemId: 'film' }, host).then(link => {
+        check(link.signedIn === true && link.url.startsWith(base + '/Items/film/Download?api_key='), 'browser original');
+        return source.download({ itemId: 'film', mode: 'original' }, host);
+    }).then(result => {
         check(result.pick.variants.length === 2 && session === 0, 'only identified editions go into the picker before encoding');
         return source.download({ itemId: 'film', mode: 'original', variantId: 'theatrical' }, host);
     }).then(result => {
@@ -119,6 +122,8 @@ export function downloadContracts() {
         }).then(() => {
             sources = [file('theatrical')];
             policy.EnableContentDownloading = false;
+            return fails(() => source.browserDownload(args, host), 'download_forbidden');
+        }).then(() => {
             return fails(() => source.download(args, host), 'download_forbidden');
         }).then(() => {
             policy.EnableContentDownloading = true;
