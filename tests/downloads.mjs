@@ -60,7 +60,7 @@ export function downloadContracts() {
     let first;
     sources = [null, { Name: 'Missing identity' }, ...sources];
     return source.browserDownload({ itemId: 'film' }, host).then(link => {
-        check(link.signedIn === true && link.url.startsWith(base + '/Items/film/Download?api_key='), 'browser original');
+        check(link.signedIn === true && link.url === base + '/Items/film/Download?ApiKey=secret-token', 'browser original');
         return source.download({ itemId: 'film', mode: 'original' }, host);
     }).then(result => {
         check(result.pick.variants.length === 2 && session === 0, 'only identified editions go into the picker before encoding');

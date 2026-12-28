@@ -108,7 +108,8 @@ export function createDownloads(options) {
                     || !mediaSources(raw.MediaSources).some(source => source.Protocol === 'File'
                         && !source.IsRemote && !source.IsInfiniteStream && !source.LiveStreamId))
                     throw new Error('download_unavailable');
-                return { url: server + '/Items/' + itemPath + '/Download?' + query({ api_key: options.token }), signedIn: true };
+                // Jellyfin 10.11 and later refuse `api_key` where legacy sign-in is off; every version reads `ApiKey`.
+                return { url: server + '/Items/' + itemPath + '/Download?' + query({ ApiKey: options.token }), signedIn: true };
             }
             if (raw.MediaType !== 'Video' || raw.IsFolder || raw.IsVirtualItem || raw.LocationType === 'Virtual')
                 throw new Error('download_unavailable');
