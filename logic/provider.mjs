@@ -626,6 +626,8 @@ export function createSource(configuration, sourceHost) {
             const session = liveTv.session(args.playSessionId);
             const live = session && session.live;
             const restart = args.transition === 'restart';
+            // A new attempt supersedes an unfinished play even if the request fails.
+            if (args.event === 'start' && !restart) countedStarts.delete(args.itemId);
             // Quality and stream restarts keep the same play: end the old server
             // transcode without posting Stopped or a new Playing (which raises PlayCount).
             if (args.event === 'stop' && restart) {
@@ -666,7 +668,10 @@ export function createSource(configuration, sourceHost) {
         played: (args, host) => {
             const itemId = segment(args.itemId);
             const mark = parameters => routes.request(host, args.value ? 'POST' : 'DELETE',
-                '/UserPlayedItems/' + itemId, parameters).then(() => ({}));
+                '/UserPlayedItems/' + itemId, parameters).then(() => {
+                    countedStarts.delete(args.itemId);
+                    return {};
+                });
             if (!args.value || countedStarts.has(args.itemId) || !Number.isSafeInteger(args.deviceAt) || args.deviceAt <= 0)
                 return mark();
             // Dated marks increment the count. Read back before a retry, and
@@ -678,8 +683,16 @@ export function createSource(configuration, sourceHost) {
                 const age = (sampled ? clock.receivedAt : Date.now()) - args.deviceAt;
                 const at = now - Math.max(0, Math.floor(age / 1000)) * 1000;
                 // HTTP Date and DatePlayed both have one-second precision.
-                if (time(raw.UserData && raw.UserData.LastPlayedDate) >= at - 1000)
+                const last = time(raw.UserData && raw.UserData.LastPlayedDate);
+                if (last >= at - 1000)
                     return {};
+                // After a restart or lost reply, a recent server date may be
+                // this play's start. Allow a tenth of the duration for pauses.
+                const runtime = Number(raw.RunTimeTicks) / 10000;
+                const duration = Number.isFinite(runtime) && runtime > 0 ? runtime
+                    : raw.Type === 'Audio' ? 10 * 60000 : 4 * 3600000;
+                if (last && at - last <= duration * 1.1)
+                    return mark();
                 return mark({ DatePlayed: new Date(at).toISOString().slice(0, 19).replace(/[-:T]/g, '') });
             });
         },
