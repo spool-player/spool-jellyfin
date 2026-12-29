@@ -494,6 +494,19 @@ function watchStateContracts() {
         });
 }
 
+function playlistBrowse() {
+    const source = account('ua', 't');
+    const fixture = server({ 'GET /Playlists/list/Items': { TotalRecordCount: 5, Items: [
+        { Id: 'z', PlaylistItemId: 'first' }, { Id: 'a', PlaylistItemId: 'middle' }, { Id: 'z', PlaylistItemId: 'last' }
+    ] } });
+    return source.browse({ parentId: 'list', parentType: 'Playlist', offset: 1, limit: 3 }, fixture.host).then(page => {
+        const url = fixture.calls[fixture.calls.length - 1].url;
+        check(page.items.map(row => row.id).join() === 'z,a,z' && page.items.map(row => row.entryId).join() === 'first,middle,last'
+            && page.seekable && page.cursor === '4' && /StartIndex=1/.test(url) && /Limit=3/.test(url)
+            && !/SortBy|SortOrder|ParentId/.test(url), 'playlist order, duplicates and paging');
+    });
+}
+
 export function run() {
     step = 'inherited artwork owners';
     const inherited = { Id: 'episode', Type: 'Episode', SeriesId: 'series',
@@ -571,7 +584,7 @@ export function run() {
     });
 
     step = 'browse';
-    return hardeningContracts().then(metadataContracts).then(previewContracts).then(() => downloadContracts())
+    return playlistBrowse().then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
         step = 'browse';
