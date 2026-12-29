@@ -537,7 +537,7 @@ function artistBrowse() {
         check(!/ParentId=/.test(call.url) && /Recursive=true/.test(call.url), 'search across library folders');
         if (/AlbumArtistIds=guest/.test(call.url) && /IncludeItemTypes=MusicAlbum/.test(call.url))
             return respond({ Items: [], TotalRecordCount: 0 });
-        check(/ContributingArtistIds=guest/.test(call.url) && /IncludeItemTypes=Audio/.test(call.url)
+        check(/[?&]ArtistIds=guest/.test(call.url) && /IncludeItemTypes=Audio/.test(call.url)
             && decodeURIComponent(call.url).includes('SortBy=Album,ParentIndexNumber,IndexNumber,SortName'),
             'loose songs in album, disc and track order');
         return respond({ Items: [{ Id: /StartIndex=0/.test(call.url) ? 'one' : 'two' }], TotalRecordCount: 2 });
@@ -554,7 +554,8 @@ function artistBrowse() {
         return source.browse(args, mixed.host).then(page => {
             check(page.items[0].id === 'album' && !page.exhausted, 'albums come first');
             return source.browse(Object.assign({ cursor: page.cursor }, args), mixed.host);
-        }).then(page => check(page.items[0].id === 'song' && page.exhausted, 'songs follow the last album'));
+        }).then(page => check(page.items[0].id === 'song' && page.exhausted
+            && mixed.calls[1].url.includes('ContributingArtistIds=artist'), 'only contributing songs follow the last album'));
     });
 }
 

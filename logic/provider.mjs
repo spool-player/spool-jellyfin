@@ -270,22 +270,25 @@ export function createSource(configuration, sourceHost) {
     // An artist may exist only in song tags. Walk albums first, then
     // tracks, with a separate server offset for each query.
     function artistItems(host, args) {
-        function songs(cursor) {
+        function songs(cursor, all) {
+            const filter = all ? { ArtistIds: args.parentId } : { ContributingArtistIds: args.parentId };
             return list(host, '/Items', { limit: args.limit, cursor: cursor },
-                { Recursive: true, ContributingArtistIds: args.parentId, IncludeItemTypes: 'Audio',
-                    SortBy: 'Album,ParentIndexNumber,IndexNumber,SortName' }).then(page => {
+                Object.assign(filter, { Recursive: true, IncludeItemTypes: 'Audio',
+                    SortBy: 'Album,ParentIndexNumber,IndexNumber,SortName' })).then(page => {
                 page.total = null;
                 if (!page.exhausted)
-                    page.cursor = 'songs:' + page.cursor;
+                    page.cursor = (all ? 'all-songs:' : 'songs:') + page.cursor;
                 return page;
             });
         }
         if (typeof args.cursor === 'string' && args.cursor.startsWith('songs:'))
-            return songs(args.cursor.slice(6));
+            return songs(args.cursor.slice(6), false);
+        if (typeof args.cursor === 'string' && args.cursor.startsWith('all-songs:'))
+            return songs(args.cursor.slice(10), true);
         return list(host, '/Items', args,
             { Recursive: true, AlbumArtistIds: args.parentId, IncludeItemTypes: 'MusicAlbum', SortBy: 'SortName' }).then(page => {
             if (page.exhausted && !page.items.length)
-                return songs('0');
+                return songs('0', start(args) === 0);
             return { items: page.items, total: null, cursor: page.exhausted ? 'songs:0' : page.cursor, exhausted: false };
         });
     }
