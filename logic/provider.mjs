@@ -272,7 +272,8 @@ export function createSource(configuration, sourceHost) {
     function artistItems(host, args) {
         function songs(cursor) {
             return list(host, '/Items', { limit: args.limit, cursor: cursor },
-                { Recursive: true, ArtistIds: args.parentId, IncludeItemTypes: 'Audio', SortBy: 'SortName' }).then(page => {
+                { Recursive: true, ContributingArtistIds: args.parentId, IncludeItemTypes: 'Audio',
+                    SortBy: 'Album,ParentIndexNumber,IndexNumber,SortName' }).then(page => {
                 page.total = null;
                 if (!page.exhausted)
                     page.cursor = 'songs:' + page.cursor;

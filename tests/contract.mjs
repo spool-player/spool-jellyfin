@@ -536,7 +536,9 @@ function artistBrowse() {
         check(!/ParentId=/.test(call.url) && /Recursive=true/.test(call.url), 'search across library folders');
         if (/AlbumArtistIds=guest/.test(call.url) && /IncludeItemTypes=MusicAlbum/.test(call.url))
             return respond({ Items: [], TotalRecordCount: 0 });
-        check(/ArtistIds=guest/.test(call.url) && /IncludeItemTypes=Audio/.test(call.url), 'song artist filter');
+        check(/ContributingArtistIds=guest/.test(call.url) && /IncludeItemTypes=Audio/.test(call.url)
+            && decodeURIComponent(call.url).includes('SortBy=Album,ParentIndexNumber,IndexNumber,SortName'),
+            'loose songs in album, disc and track order');
         return respond({ Items: [{ Id: /StartIndex=0/.test(call.url) ? 'one' : 'two' }], TotalRecordCount: 2 });
     } });
     const browse = cursor => source.browse({ parentId: 'guest', parentType: 'MusicArtist', limit: 1, cursor: cursor }, fixture.host);
