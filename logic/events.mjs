@@ -265,9 +265,11 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
         }
         socket = connection;
         const current = () => !stopped && socket === connection;
+        let announced = false;
         connection.onopen = () => {
-            if (!current())
+            if (announced || !current())
                 return;
+            announced = true;
             if (invalidatePolicy)
                 invalidatePolicy();
             const reconnected = connected || failures > 0;
