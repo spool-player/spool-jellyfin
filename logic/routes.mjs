@@ -50,13 +50,13 @@ export function createRoutes({ request, segment, userId, sourceHost }) {
     }
     // A request for one of the user's routes, written in the 10.9 form and
     // sent in whichever form this server takes.
-    function send(host, method, path, parameters, body) {
+    function send(host, method, path, parameters, body, clock) {
         return current(host).then(modern => {
             const values = parameters || {};
             if (!modern)
-                return request(host, method, legacyPath('/Users/' + segment(userId), path), values, body);
+                return request(host, method, legacyPath('/Users/' + segment(userId), path), values, body, undefined, clock);
             const named = 'userId' in values || 'UserId' in values;
-            return request(host, method, path, named ? values : Object.assign({ userId: userId }, values), body);
+            return request(host, method, path, named ? values : Object.assign({ userId: userId }, values), body, undefined, clock);
         });
     }
     return { current, request: send };

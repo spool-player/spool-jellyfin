@@ -494,6 +494,23 @@ function watchStateContracts() {
         });
 }
 
+function datedPlay() {
+    const source = account('ua', 't');
+    let last;
+    const fixture = server({
+        'GET /Items/song': () => Promise.resolve({ status: 200, headers: { date: 'Wed, 01 Jan 2025 12:00:00 GMT' },
+            receivedAt: Date.UTC(2025, 0, 1, 13), body: JSON.stringify({ Id: 'song', UserData: { LastPlayedDate: last } }) }),
+        'POST /UserPlayedItems/song': call => {
+            check(/DatePlayed=20250101113000/.test(call.url), 'use server clock and original finish time');
+            last = '2025-01-01T11:30:00.0000000Z';
+            return respond({});
+        }
+    });
+    const finish = () => source.played({ itemId: 'song', value: true, deviceAt: Date.UTC(2025, 0, 1, 12, 30) }, fixture.host);
+    return finish().then(finish).then(() => check(fixture.calls.filter(call => call.method === 'POST').length === 1,
+        'retrying an acknowledged finish does not increment twice'));
+}
+
 function artistBrowse() {
     const source = account('ua', 't');
     const fixture = server({ 'GET /Items': call => {
@@ -609,7 +626,8 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(artistBrowse).then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
+    return playlistBrowse().then(artistBrowse).then(datedPlay)
+        .then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
         step = 'browse';

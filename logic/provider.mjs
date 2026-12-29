@@ -217,7 +217,7 @@ export function createSource(configuration, sourceHost) {
     }
 
     // `base` lets sign-in talk to a server before the account exists.
-    function request(host, method, path, parameters, body, base) {
+    function request(host, method, path, parameters, body, base, clock) {
         const suffix = query(parameters || {});
         const options = {
             method: method,
@@ -234,6 +234,10 @@ export function createSource(configuration, sourceHost) {
         return Promise.resolve(pending).then(response => {
             if (!response || !Number.isInteger(response.status) || response.status < 100 || response.status > 599)
                 throw new Error('network_error');
+            if (clock) {
+                clock.now = time(response.headers && response.headers.date);
+                clock.receivedAt = response.receivedAt;
+            }
             if (response.status < 200 || response.status >= 300) {
                 if (response.status === 401 || response.status === 403)
                     catalogue.invalidate();
@@ -641,8 +645,26 @@ export function createSource(configuration, sourceHost) {
 
         favorite: (args, host) => routes.request(host, args.value ? 'POST' : 'DELETE',
             '/UserFavoriteItems/' + segment(args.itemId)).then(() => ({})),
-        played: (args, host) => routes.request(host, args.value ? 'POST' : 'DELETE',
-            '/UserPlayedItems/' + segment(args.itemId)).then(() => ({})),
+        played: (args, host) => {
+            const itemId = segment(args.itemId);
+            const mark = parameters => routes.request(host, args.value ? 'POST' : 'DELETE',
+                '/UserPlayedItems/' + itemId, parameters).then(() => ({}));
+            if (!args.value || !Number.isSafeInteger(args.deviceAt) || args.deviceAt <= 0)
+                return mark();
+            // Dated marks increment the count. Read back before a retry, and
+            // avoid overwriting a later play from another device.
+            const clock = {};
+            return routes.request(host, 'GET', '/Items/' + itemId, { EnableUserData: true }, undefined, clock).then(raw => {
+                const now = clock.now || Date.now();
+                const sampled = clock.now && Number.isSafeInteger(clock.receivedAt) && clock.receivedAt > 0;
+                const age = (sampled ? clock.receivedAt : Date.now()) - args.deviceAt;
+                const at = now - Math.max(0, Math.floor(age / 1000)) * 1000;
+                // HTTP Date and DatePlayed both have one-second precision.
+                if (time(raw.UserData && raw.UserData.LastPlayedDate) >= at - 1000)
+                    return {};
+                return mark({ DatePlayed: new Date(at).toISOString().slice(0, 19).replace(/[-:T]/g, '') });
+            });
+        },
         progress: (args, host) => {
             const path = '/UserItems/' + segment(args.itemId) + '/UserData';
             const body = { PlaybackPositionTicks: tickInteger(args.positionTicks) };
