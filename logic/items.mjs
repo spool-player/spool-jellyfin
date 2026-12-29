@@ -209,9 +209,10 @@ export function trickplay(raw, variantId, server, headers) {
         'ThumbnailCount', 'Interval'].every(key => Number.isInteger(info[key]) && info[key] > 0 && info[key] <= 2147483647)
         // Match the native preview loader's texture bounds before choosing a width.
         && info.Width * info.Height <= 1024 * 1024
-        && info.Width * info.TileWidth <= 16384 && info.Height * info.TileHeight <= 16384)
-        .sort((a, b) => Math.abs(a.Width - 320) - Math.abs(b.Width - 320));
-    const best = widths[0];
+        && info.Width * info.TileWidth <= 16384 && info.Height * info.TileHeight <= 16384);
+    const best = widths.reduce((chosen, tile) => !chosen || Math.abs(tile.Width - 320) < Math.abs(chosen.Width - 320)
+        || (Math.abs(tile.Width - 320) === Math.abs(chosen.Width - 320) && tile.Width < chosen.Width)
+        ? tile : chosen, null);
     return best ? { width: best.Width, height: best.Height, columns: best.TileWidth, rows: best.TileHeight,
         count: best.ThumbnailCount, intervalMs: best.Interval,
         urlTemplate: server + '/Videos/' + encodeURIComponent(raw.Id) + '/Trickplay/' + best.Width

@@ -330,6 +330,7 @@ function previewContracts() {
     const variants = ['selected /+?', 'other', 'missing'];
     let metadata = { Id: 'film', Trickplay: {
         'selected /+?': { invalid: Object.assign({}, tile, { Interval: 0 }),
+            medium: Object.assign({}, tile, { Width: 384 }),
             small: Object.assign({}, tile, { Width: 256, Height: 144 }), large: Object.assign({}, tile, { Width: 640 }) },
         other: { 320: tile }
     } };
@@ -559,17 +560,29 @@ function artistBrowse() {
 
 function audioConversion() {
     const source = account('ua', 't');
-    const fixture = server({ 'POST /Items/song/PlaybackInfo': call => {
-        const profile = call.body.DeviceProfile;
-        const audio = profile.TranscodingProfiles.find(row => row.Type === 'Audio');
-        check(audio && audio.Protocol === 'http' && audio.AudioCodec === 'mp3'
-            && profile.MusicStreamingTranscodingBitrate <= 128000, 'offer capped music conversion');
-        return respond({ MediaSources: [{ Id: 'song', Bitrate: 900000, SupportsDirectPlay: true,
-            TranscodingUrl: '/Audio/song/stream.mp3?AudioCodec=mp3' }] });
-    } });
-    return source.resolve({ itemId: 'song', maxBitrate: 128000 }, fixture.host).then(result =>
-        check(result.playMethod === 'Transcode' && result.url.includes('/Audio/song/stream.mp3'), 'play converted song'));
+    const resolve = path => {
+        const fixture = server({ 'POST /Items/song/PlaybackInfo': call => {
+            const profile = call.body.DeviceProfile;
+            const audio = profile.TranscodingProfiles.filter(row => row.Type === 'Audio');
+            check(audio[0].Protocol === 'hls' && audio[0].Container === 'ts' && audio[0].AudioCodec === 'aac'
+                && audio[1].Protocol === 'http' && audio[1].AudioCodec === 'mp3'
+                && profile.MusicStreamingTranscodingBitrate <= 128000, 'prefer capped audio HLS with MP3 fallback');
+            return respond({ MediaSources: [{ Id: 'song', Bitrate: 900000, SupportsDirectPlay: true,
+                RunTimeTicks: '2400000000', MediaStreams: [{ Type: 'Audio', Index: 0 }],
+                TranscodingUrl: '/Audio/song/' + path + '&StartTimeTicks=1200000000' }] });
+        } });
+        return source.resolve({ itemId: 'song', itemType: 'Audio', positionTicks: '1200000000', maxBitrate: 128000 }, fixture.host);
+    };
+    return resolve('master.m3u8?AudioCodec=aac').then(result => {
+        check(result.playMethod === 'Transcode' && result.url.includes('/Audio/song/master.m3u8')
+            && !result.url.includes('1200000000') && !Number(result.timelineOriginTicks)
+            && Number(result.source.runtimeTicks) === 2400000000, 'seek within the full HLS timeline');
+        return resolve('stream.mp3?AudioCodec=mp3');
+    }).then(result => check(result.playMethod === 'Transcode' && result.url.includes('/Audio/song/stream.mp3')
+        && result.url.includes('StartTimeTicks=1200000000') && result.timelineOriginTicks === '1200000000',
+        'progressive audio starts at the negotiated position'));
 }
+
 
 function playlistBrowse() {
     const source = account('ua', 't');

@@ -599,6 +599,16 @@ export function createSource(configuration, sourceHost) {
                     streams: tracks.filter(hasStreamIndex).map(playbackStream),
                     segments: live ? [] : skip, trickplay: preview }, live ? { live: true }
                     : playbackMetadata(source, tracks, playMethod === 'DirectPlay'));
+                // Seek on the complete HLS playlist. A progressive conversion
+                // instead starts its own clock at the requested offset.
+                if (playMethod === 'Transcode' && /\/Audio\//i.test(url.split('?')[0])) {
+                    if (/\.m3u8(?:\?|$)/i.test(url))
+                        result.url = url.replace(/([?&])StartTimeTicks=\d+/i, '$1StartTimeTicks=0');
+                    else {
+                        const start = /[?&]StartTimeTicks=(\d+)(?:&|$)/i.exec(url);
+                        if (start) result.timelineOriginTicks = ticks(start[1]);
+                    }
+                }
                 return liveTv.closeUnused(sourceHost.http ? sourceHost : host, info, source).then(() => result);
             });
         },
