@@ -45,6 +45,9 @@ export function createLiveTv({ request, userRecord, userId, page }) {
                     if (Array.isArray(result.Items))
                         return false;
                     throw new Error('invalid_response');
+                }, error => {
+                    if (['http_403', 'http_404', 'http_410'].includes(error.message)) return false;
+                    throw error;
                 });
         });
     }
@@ -87,7 +90,8 @@ export function createLiveTv({ request, userRecord, userId, page }) {
         }
         return fetch(0, 0).then(() => ({
             programmes: Array.from(cells.values()).sort((a, b) => a.startMs - b.startMs
-                || (a.channelId < b.channelId ? -1 : a.channelId > b.channelId ? 1 : 0))
+                || (a.channelId < b.channelId ? -1 : a.channelId > b.channelId ? 1 : 0)
+                || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         }));
     }
 
