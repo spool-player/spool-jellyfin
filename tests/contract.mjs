@@ -536,6 +536,20 @@ function artistBrowse() {
     });
 }
 
+function audioConversion() {
+    const source = account('ua', 't');
+    const fixture = server({ 'POST /Items/song/PlaybackInfo': call => {
+        const profile = call.body.DeviceProfile;
+        const audio = profile.TranscodingProfiles.find(row => row.Type === 'Audio');
+        check(audio && audio.Protocol === 'http' && audio.AudioCodec === 'mp3'
+            && profile.MusicStreamingTranscodingBitrate <= 128000, 'offer capped music conversion');
+        return respond({ MediaSources: [{ Id: 'song', Bitrate: 900000, SupportsDirectPlay: true,
+            TranscodingUrl: '/Audio/song/stream.mp3?AudioCodec=mp3' }] });
+    } });
+    return source.resolve({ itemId: 'song', maxBitrate: 128000 }, fixture.host).then(result =>
+        check(result.playMethod === 'Transcode' && result.url.includes('/Audio/song/stream.mp3'), 'play converted song'));
+}
+
 function playlistBrowse() {
     const source = account('ua', 't');
     const fixture = server({ 'GET /Playlists/list/Items': { TotalRecordCount: 5, Items: [
@@ -579,7 +593,7 @@ export function run() {
         preferredMaxHeight: 2160, restrictVideoCodecs: true, videoCodecs: ['mpeg2video'] }, false);
     check(restricted.MaxStreamingBitrate === 500000 && restricted.MaxStaticBitrate === 500000,
         'an explicit low bitrate ceiling is not raised');
-    check(restricted.TranscodingProfiles.length === 0,
+    check(!restricted.TranscodingProfiles.some(row => row.Type === 'Video'),
         'an output codec outside the device allowlist is never invented');
     check(restricted.CodecProfiles[0].Conditions[0].Value === '720'
         && restricted.CodecProfiles[0].Conditions[0].IsRequired,
@@ -626,7 +640,7 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(artistBrowse).then(datedPlay)
+    return playlistBrowse().then(artistBrowse).then(datedPlay).then(audioConversion)
         .then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {

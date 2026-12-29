@@ -27,7 +27,7 @@ export function deviceProfile(context, inLocalNetwork) {
     const height = maxHeight(context);
     const codecs = videoCodecs(context);
     const restrict = Boolean(context.restrictVideoCodecs);
-    // mpv decodes every audio format itself, so audio never forces a transcode.
+    // mpv decodes every audio format itself, so only the bitrate can force audio conversion.
     const directPlay = [{ Type: 'Audio' }];
     if (!restrict)
         directPlay.unshift({ Type: 'Video' });
@@ -38,13 +38,14 @@ export function deviceProfile(context, inLocalNetwork) {
         Name: 'Spool',
         MaxStreamingBitrate: bitrate,
         MaxStaticBitrate: bitrate,
-        MusicStreamingTranscodingBitrate: 1280000,
+        MusicStreamingTranscodingBitrate: Math.min(bitrate, 320000),
         DirectPlayProfiles: directPlay,
-        TranscodingProfiles: output.length ? [{
+        TranscodingProfiles: (output.length ? [{
             Type: 'Video', Container: 'mp4', Protocol: 'hls', Context: 'Streaming',
             AudioCodec: 'aac,ac3,eac3,mp3,flac,opus,dts,truehd', VideoCodec: output.join(','),
             MaxAudioChannels: '6', MinSegments: 2, BreakOnNonKeyFrames: false
-        }] : [],
+        }] : []).concat([{ Type: 'Audio', Container: 'mp3', Protocol: 'http', Context: 'Streaming',
+            AudioCodec: 'mp3' }]),
         ContainerProfiles: [],
         // Missing dimensions must not silently defeat an explicit height ceiling.
         CodecProfiles: height > 0 ? [{ Type: 'Video', Conditions: [{
