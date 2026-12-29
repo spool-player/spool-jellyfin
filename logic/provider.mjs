@@ -261,6 +261,28 @@ export function createSource(configuration, sourceHost) {
         return routes.request(host, 'GET', path, values).then(result => page(result, first, limit, positional));
     }
 
+    // An artist may exist only in song tags. Walk albums first, then
+    // tracks, with a separate server offset for each query.
+    function artistItems(host, args) {
+        function songs(cursor) {
+            return list(host, '/Items', { limit: args.limit, cursor: cursor },
+                { Recursive: true, ArtistIds: args.parentId, IncludeItemTypes: 'Audio', SortBy: 'SortName' }).then(page => {
+                page.total = null;
+                if (!page.exhausted)
+                    page.cursor = 'songs:' + page.cursor;
+                return page;
+            });
+        }
+        if (typeof args.cursor === 'string' && args.cursor.startsWith('songs:'))
+            return songs(args.cursor.slice(6));
+        return list(host, '/Items', args,
+            { Recursive: true, AlbumArtistIds: args.parentId, IncludeItemTypes: 'MusicAlbum', SortBy: 'SortName' }).then(page => {
+            if (page.exhausted && !page.items.length)
+                return songs('0');
+            return { items: page.items, total: null, cursor: page.exhausted ? 'songs:0' : page.cursor, exhausted: false };
+        });
+    }
+
     function signIn(host, base, path, body) {
         return request(host, 'POST', path, {}, body, base).then(result => {
             if (typeof result.AccessToken !== 'string' || !result.AccessToken || !result.User || !id(result.User.Id))
@@ -387,6 +409,8 @@ export function createSource(configuration, sourceHost) {
                 collectionType: row.CollectionType || '', posterTag: (row.ImageTags || {}).Primary || '' }))
         })),
         browse: (args, host) => {
+            if (args.parentType === 'MusicArtist' && args.parentId)
+                return artistItems(host, args);
             if (args.parentType === 'Playlist')
                 return list(host, '/Playlists/' + segment(args.parentId) + '/Items', args, {}, true);
             const filters = args.filters || {};

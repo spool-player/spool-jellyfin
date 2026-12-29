@@ -494,6 +494,31 @@ function watchStateContracts() {
         });
 }
 
+function artistBrowse() {
+    const source = account('ua', 't');
+    const fixture = server({ 'GET /Items': call => {
+        check(!/ParentId=/.test(call.url) && /Recursive=true/.test(call.url), 'search across library folders');
+        if (/AlbumArtistIds=guest/.test(call.url) && /IncludeItemTypes=MusicAlbum/.test(call.url))
+            return respond({ Items: [], TotalRecordCount: 0 });
+        check(/ArtistIds=guest/.test(call.url) && /IncludeItemTypes=Audio/.test(call.url), 'song artist filter');
+        return respond({ Items: [{ Id: /StartIndex=0/.test(call.url) ? 'one' : 'two' }], TotalRecordCount: 2 });
+    } });
+    const browse = cursor => source.browse({ parentId: 'guest', parentType: 'MusicArtist', limit: 1, cursor: cursor }, fixture.host);
+    return browse().then(first => {
+        check(first.items[0].id === 'one' && !first.exhausted, 'a guest without albums still has songs');
+        return browse(first.cursor);
+    }).then(last => {
+        check(last.items[0].id === 'two' && last.exhausted, 'continue inside songs');
+        const mixed = server({ 'GET /Items': call => respond({ TotalRecordCount: 1,
+            Items: [{ Id: /AlbumArtistIds=/.test(call.url) ? 'album' : 'song' }] }) });
+        const args = { parentId: 'artist', parentType: 'MusicArtist', limit: 1 };
+        return source.browse(args, mixed.host).then(page => {
+            check(page.items[0].id === 'album' && !page.exhausted, 'albums come first');
+            return source.browse(Object.assign({ cursor: page.cursor }, args), mixed.host);
+        }).then(page => check(page.items[0].id === 'song' && page.exhausted, 'songs follow the last album'));
+    });
+}
+
 function playlistBrowse() {
     const source = account('ua', 't');
     const fixture = server({ 'GET /Playlists/list/Items': { TotalRecordCount: 5, Items: [
@@ -584,7 +609,7 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
+    return playlistBrowse().then(artistBrowse).then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
         step = 'browse';
