@@ -169,6 +169,8 @@ export function createSource(configuration, sourceHost) {
     const downloads = createDownloads({ request, userRecord, routes, userId, device, server, token, authorization, query, segment });
     const remote = createRemote({ request, routes, item, userId, device, capabilities, server, trickplay,
         authorization, emit: sourceHost.emit });
+    // The server counts accepted starts. A dated mark would count the same play again.
+    const countedStarts = new Set();
     const liveTv = createLiveTv({ request, userRecord, userId, page });
 
     // Live TV is offered once the server shows this user a channel, and
@@ -634,6 +636,8 @@ export function createSource(configuration, sourceHost) {
             args.repeatMode && args.event !== 'stop' ? {
                 RepeatMode: args.repeatMode, PlaybackOrder: args.shuffled ? 'Shuffle' : 'Default'
             } : {}, catalogue.queueFields(args)));
+            if (args.event === 'start' && !restart)
+                return sent.then(() => { countedStarts.add(args.itemId); return {}; });
             if (args.event !== 'stop' || !session)
                 return sent.then(() => ({}));
             // The tuner is released even when the stop report itself fails.
@@ -649,7 +653,7 @@ export function createSource(configuration, sourceHost) {
             const itemId = segment(args.itemId);
             const mark = parameters => routes.request(host, args.value ? 'POST' : 'DELETE',
                 '/UserPlayedItems/' + itemId, parameters).then(() => ({}));
-            if (!args.value || !Number.isSafeInteger(args.deviceAt) || args.deviceAt <= 0)
+            if (!args.value || countedStarts.has(args.itemId) || !Number.isSafeInteger(args.deviceAt) || args.deviceAt <= 0)
                 return mark();
             // Dated marks increment the count. Read back before a retry, and
             // avoid overwriting a later play from another device.
@@ -771,6 +775,7 @@ export function createSource(configuration, sourceHost) {
         })),
 
         signOut: (args, host) => {
+            countedStarts.clear();
             ++liveCheck;
             if (disconnect)
                 disconnect();
