@@ -183,6 +183,9 @@ function baselineRepairs() {
         const candidates = input => login.serverCandidates({ server: input }).servers;
         const equal = (input, expected) => check(JSON.stringify(candidates(input)) === JSON.stringify(expected),
             'candidate order and supplied address components for ' + input);
+        for (const name of ['nas', 'nas.local', 'nas.lan', 'nas.home', 'nas.internal', '100.64.0.5', '100.127.255.255'])
+            check(normalizeServer(name) === 'http://' + name + ':8096', 'home names try the server port first');
+        check(normalizeServer('100.128.0.1') === 'https://100.128.0.1', 'outside carrier NAT stays HTTPS first');
         for (const suffix of ['/web/index.html#!/home.html', '/web/#/home', '/web/', '/web/index.html', '?q=1', '#fragment'])
             check(normalizeServer('https://media.example/base' + suffix) === 'https://media.example/base',
                 'browser addresses keep the server prefix');

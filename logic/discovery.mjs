@@ -45,13 +45,14 @@ function parse(input) {
 
 function local(host) {
     const name = host.toLowerCase().replace(/\.$/, '');
-    if (name === 'localhost' || name.endsWith('.localhost') || name === '[::1]'
+    if ((!name.includes('.') && !name.includes(':')) || /\.(localhost|local|lan|home|internal)$/.test(name) || name === '[::1]'
         || /^\[(fc|fd|fe[89ab])/i.test(name))
         return true;
     if (!ipv4(host))
         return false;
     const parts = host.split('.').map(Number);
-    return parts[0] === 10 || parts[0] === 127 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31)
+    return (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127)
+        || parts[0] === 10 || parts[0] === 127 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31)
         || (parts[0] === 192 && parts[1] === 168) || (parts[0] === 169 && parts[1] === 254);
 }
 
