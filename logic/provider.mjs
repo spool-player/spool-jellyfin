@@ -559,7 +559,11 @@ export function createSource(configuration, sourceHost) {
                 ? routes.request(host, 'GET', '/Items/' + itemId, { Fields: 'Trickplay' })
                     .then(raw => raw.Id === args.itemId ? raw : null, () => null)
                 : Promise.resolve(null);
-            const markers = request(host, 'GET', '/MediaSegments/' + itemId).then(segments, () => []);
+            // Each version is an item with marks of its own; a server may have made them for the main one only.
+            const marks = of => request(host, 'GET', '/MediaSegments/' + segment(of))
+                .then(result => ({ of: of, found: segments(result) }), () => ({ found: [] }));
+            const markers = args.variantId && args.variantId !== args.itemId
+                ? marks(args.variantId).then(own => own.found.length ? own : marks(args.itemId)) : marks(args.itemId);
             return Promise.all([playbackInfo, details, markers, localNetwork]).then(([info, raw, skip, local]) => {
                 const reject = error => liveTv.closeUnused(sourceHost.http ? sourceHost : host, info).then(() => { throw error; });
                 if (!object(info) || info.ErrorCode)
@@ -630,7 +634,8 @@ export function createSource(configuration, sourceHost) {
                     audioStreamIndex: sent.audio, subtitleStreamIndex: sent.subtitle,
                     container: typeof source.Container === 'string' ? source.Container.split(',')[0] : '',
                     streams: tracks.filter(hasStreamIndex).map(playbackStream),
-                    segments: live ? [] : skip, trickplay: preview }, live ? { live: true }
+                    segments: live ? [] : skip.found, segmentsVariantId: skip.of === source.Id ? source.Id : undefined,
+                    trickplay: preview }, live ? { live: true }
                     : playbackMetadata(source, tracks, playMethod === 'DirectPlay'));
                 // Seek on the complete HLS playlist. A progressive conversion
                 // instead starts its own clock at the requested offset.

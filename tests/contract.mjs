@@ -643,6 +643,25 @@ function playlistBrowse() {
     });
 }
 
+// Every version of a film is an item with marks of its own.
+function versionMarks() {
+    const source = account('ua', 't');
+    const mark = end => ({ Items: [{ Type: 'Intro', StartTicks: 0, EndTicks: end }] });
+    const fixture = server({ 'GET /MediaSegments/film': mark(100), 'GET /MediaSegments/longer': mark(900),
+        'GET /MediaSegments/bare': { Items: [] },
+        'POST /Items/film/PlaybackInfo': call => respond({ PlaySessionId: 's', MediaSources: [
+            { Id: call.body.MediaSourceId || 'film', SupportsDirectPlay: true, Container: 'mkv', MediaStreams: [] }] }) });
+    const resolve = variantId => source.resolve({ itemId: 'film', variantId: variantId, positionTicks: '0' }, fixture.host);
+    return resolve().then(result => {
+        check(result.segments[0].endTicks === '100' && result.segmentsVariantId === 'film', 'marks of the main version');
+        return resolve('longer');
+    }).then(result => {
+        check(result.segments[0].endTicks === '900' && result.segmentsVariantId === 'longer', 'marks of the version that plays');
+        return resolve('bare');
+    }).then(result => check(result.segments[0].endTicks === '100' && !result.segmentsVariantId,
+        'without its own the film\'s, not named as its own'));
+}
+
 // A collection comes in the order its server keeps it in.
 function collectionOrder() {
     const source = account('ua', 't');
@@ -789,7 +808,7 @@ export function run() {
     return fails(() => probe.probe({ server: 'https://media.example' }, redirectHost), 'http_302').then(() =>
         probe.probe({ server: 'https://media.example', reportRedirect: true }, redirectHost)
     ).then(result => check(result.redirect === 'https://other.example/' && probes === 2,
-        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
+        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(versionMarks).then(randomOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
         .then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
