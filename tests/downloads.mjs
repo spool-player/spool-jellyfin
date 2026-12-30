@@ -19,6 +19,10 @@ export function downloadContracts() {
     const file = id => ({ Id: id, Name: id, Protocol: 'File', VideoType: 'VideoFile', Container: 'mkv',
         RunTimeTicks: 100000000, Size: 6000000, MediaStreams: [{ Type: 'Video', Width: 1920, Height: 1080 }] });
     let sources = [file('extended'), file('theatrical')];
+    const song = { Id: 'song', Protocol: 'File', Container: 'flac', RunTimeTicks: 2400000000, Size: 9000000,
+        MediaStreams: [{ Type: 'Audio', Codec: 'flac' }] };
+    let songFlags = {};
+    let songUrl = '/audio/song/stream.mp4';
     const sink = logging(['trace', 'debug', 'warn'], logs);
     const host = { device: { id: 'device' }, isLogEnabled: sink.isLogEnabled, log: sink.log, http: (url, options) => {
         check(url.indexOf(base + '/') === 0, 'authenticated requests preserve account server base path');
@@ -29,7 +33,14 @@ export function downloadContracts() {
         if (path === '/System/Info/Public') result = { Version: '12.4.0' };
         else if (path === '/Users/u') result = { Policy: policy };
         else if (path === '/Items/film') result = { Id: 'film', MediaType: 'Video', MediaSources: sources };
-        else if (/^\/Videos\/[^/]+\/AdditionalParts$/.test(path)) result = { Items: parts };
+        else if (path === '/Items/song') result = Object.assign({ Id: 'song', MediaType: 'Audio', MediaSources: [song] }, songFlags);
+        else if (path === '/Items/song/PlaybackInfo') {
+            const wanted = body.DeviceProfile.TranscodingProfiles;
+            check(wanted.length === 1 && wanted[0].Type === 'Audio' && wanted[0].Container === 'mp4' && wanted[0].Protocol === 'http'
+                && !wanted[0].VideoCodec && wanted[0].AudioCodec === 'aac', 'a song is converted as sound alone');
+            result = { PlaySessionId: 'song-session', MediaSources: [{ Id: 'song', SupportsTranscoding: true, TranscodingUrl: songUrl
+                + '?MediaSourceId=song&PlaySessionId=song-session&AudioCodec=aac&AudioBitrate=128000&ApiKey=secret-token' }] };
+        } else if (/^\/Videos\/[^/]+\/AdditionalParts$/.test(path)) result = { Items: parts };
         else if (path === '/Videos/ActiveEncodings')
             return Promise.resolve({ status: cleanupStatus, body: '' });
         else if (path === '/Items/film/PlaybackInfo') {
@@ -67,7 +78,7 @@ export function downloadContracts() {
         return source.download({ itemId: 'film', mode: 'original', variantId: 'theatrical' }, host);
     }).then(result => {
         check(result.url.indexOf('static=true') >= 0 && result.url.indexOf('MediaSourceId=theatrical') >= 0
-            && result.container === 'mkv' && result.size === 6000000 && !result.cleanup,
+            && result.container === 'mkv' && result.size === 6000000 && result.runtimeTicks === '100000000' && !result.cleanup,
             'original plan retains exact selected file, size and container without a playback session');
         return source.download(args, host);
     }).then(result => {
@@ -121,10 +132,36 @@ export function downloadContracts() {
             return fails(() => source.download(args, host), 'download_quality_unavailable');
         }).then(() => {
             sources = [file('theatrical')];
+            calls.length = 0;
+            return source.download({ itemId: 'song', mode: 'original' }, host);
+        }).then(result => {
+            check(result.url === base + '/Audio/song/stream?static=true&MediaSourceId=song' && result.container === 'flac'
+                && result.size === 9000000 && result.runtimeTicks === '2400000000' && !result.cleanup
+                && result.headers.Authorization.includes('secret-token'), 'a song is its own file, signed in by header');
+            check(!calls.some(call => call.path.startsWith('/Videos/')), 'a song has no further parts to ask for');
+            policy.EnableVideoPlaybackTranscoding = false;
+            return source.download({ itemId: 'song', mode: 'transcoded', maxBitrate: 3000000, maxHeight: 720 }, host);
+        }).then(result => {
+            check(result.url.startsWith(base + '/Audio/song/stream.mp4?') && result.url.includes('static=false')
+                && !result.url.includes('secret-token') && result.container === 'mp4' && result.runtimeTicks === '2400000000'
+                && result.cleanup.playSessionId === 'song-session', 'a converted song is one finite file too');
+            songUrl = '/Videos/song/stream.mp4';
+            return fails(() => source.download({ itemId: 'song', mode: 'transcoded' }, host), 'download_transcode_unavailable');
+        }).then(() => {
+            policy.EnableAudioPlaybackTranscoding = false;
+            return fails(() => source.download({ itemId: 'song', mode: 'transcoded' }, host), 'download_transcode_forbidden');
+        }).then(() => {
+            policy.EnableVideoPlaybackTranscoding = policy.EnableAudioPlaybackTranscoding = true;
+            songFlags = { CanDownload: false };
+            return fails(() => source.download({ itemId: 'song', mode: 'original' }, host), 'download_unavailable');
+        }).then(() => {
+            songFlags = {};
             policy.EnableContentDownloading = false;
             return fails(() => source.browserDownload(args, host), 'download_forbidden');
         }).then(() => {
             return fails(() => source.download(args, host), 'download_forbidden');
+        }).then(() => {
+            return fails(() => source.download({ itemId: 'song', mode: 'original' }, host), 'download_forbidden');
         }).then(() => {
             policy.EnableContentDownloading = true;
             policy.EnableVideoPlaybackTranscoding = false;

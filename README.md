@@ -93,12 +93,13 @@ markers. Remote
 finite authenticated media resource. Multiple editions open this provider's
 edition picker; its only answer is `variantId`. An unavailable selected edition
 never falls back to another file. Downloads require the current account's
-`EnableContentDownloading` permission. Only finite local video files are accepted:
+`EnableContentDownloading` permission (`download_forbidden`) and the item's own
+`CanDownload` (`download_unavailable`). Only finite local files are accepted:
 live sources, remote media, discs, virtual items and multipart movies are rejected
 rather than silently saving an incomplete part.
 
 Original mode uses `/Videos/{itemId}/stream?static=true&MediaSourceId=...`, retaining
-the selected container and a known safe byte size. Transcoded mode separately
+the selected container and a known safe byte size (`/Audio/` for a song). Transcoded mode separately
 negotiates `/Items/{itemId}/PlaybackInfo` with an HTTP MP4/H.264/AAC device profile,
 direct play/stream and video/audio stream copying disabled. Bitrate defaults to
 8 Mbit/s unless explicitly selected; explicit height and bitrate ceilings are
@@ -106,7 +107,9 @@ sent to the server, which can also impose its own account/network limits.
 The height constraint is paired with a source-aspect width constraint because
 Jellyfin's bitrate resolution normalizer discards a height-only limit. If source
 dimensions are unknown, an explicit height request fails rather than being ignored.
-Both video and audio encoding permissions are required. A server that cannot
+A song is converted to AAC in MP4 from `/Audio/{itemId}/stream.mp4`, which Jellyfin
+sends once the whole song is converted.
+Both video and audio encoding permissions are required, for a song only the latter. A server that cannot
 negotiate genuine progressive output reports `download_transcode_unavailable`;
 an HLS/DASH playlist or copy-only result is never returned as a download.
 

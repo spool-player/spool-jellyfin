@@ -43,7 +43,7 @@ export function createDownloads(options) {
     const mediaIdentity = value => /^[a-f0-9]{32}$|^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
         ? value.replace(/-/g, '').toLowerCase() : value;
 
-    function progressiveUrl(value, itemId, sourceId, sessionId) {
+    function progressiveUrl(value, itemId, sourceId, sessionId, audio) {
         let url;
         try {
             url = mediaUrl(value, server);
@@ -52,8 +52,10 @@ export function createDownloads(options) {
                 throw error;
             throw new Error('download_transcode_unavailable');
         }
-        const match = url.path.startsWith(server + '/') && /^\/Videos\/([^/?]+)\/stream\.mp4$/i.exec(url.path.slice(server.length));
-        if (!match || mediaIdentity(decodeURIComponent(match[1])) !== mediaIdentity(itemId))
+        const match = url.path.startsWith(server + '/')
+            && /^\/(Videos|Audio)\/([^/?]+)\/stream\.mp4$/i.exec(url.path.slice(server.length));
+        if (!match || (match[1].toLowerCase() === 'audio') !== audio
+            || mediaIdentity(decodeURIComponent(match[2])) !== mediaIdentity(itemId))
             throw new Error('download_transcode_unavailable');
         const parameters = Object.create(null);
         for (const { key, value } of url.parameters) {
@@ -62,12 +64,12 @@ export function createDownloads(options) {
             parameters[key] = value;
         }
         if (parameters.mediasourceid !== sourceId || parameters.playsessionid !== sessionId
-            || !/^h264$/i.test(parameters.videocodec) || !/^aac$/i.test(parameters.audiocodec)
+            || !audio && !/^h264$/i.test(parameters.videocodec) || !/^aac$/i.test(parameters.audiocodec)
             || /^true$/i.test(parameters.static) || parameters.starttimeticks && parameters.starttimeticks !== '0')
             throw new Error('download_transcode_unavailable');
         Object.assign(parameters, { static: false, deviceid: device.id || 'spool', playsessionid: sessionId,
             allowvideostreamcopy: false, allowaudiostreamcopy: false, enableautostreamcopy: false });
-        return server + '/Videos/' + segment(itemId) + '/stream.mp4?' + query(parameters);
+        return server + (audio ? '/Audio/' : '/Videos/') + segment(itemId) + '/stream.mp4?' + query(parameters);
     }
 
     function release(cleanup, host) {
@@ -111,10 +113,11 @@ export function createDownloads(options) {
                 // Jellyfin 10.11 and later refuse `api_key` where legacy sign-in is off; every version reads `ApiKey`.
                 return { url: server + '/Items/' + itemPath + '/Download?' + query({ ApiKey: options.token }), signedIn: true };
             }
-            if (raw.MediaType !== 'Video' || raw.IsFolder || raw.IsVirtualItem || raw.LocationType === 'Virtual')
+            const audio = raw.MediaType === 'Audio';
+            if (raw.CanDownload === false || !audio && raw.MediaType !== 'Video' || raw.IsFolder || raw.IsVirtualItem || raw.LocationType === 'Virtual')
                 throw new Error('download_unavailable');
             if (args.mode === 'transcoded' && (policy.EnableMediaPlayback === false
-                || policy.EnableVideoPlaybackTranscoding !== true || policy.EnableAudioPlaybackTranscoding !== true))
+                || !audio && policy.EnableVideoPlaybackTranscoding !== true || policy.EnableAudioPlaybackTranscoding !== true))
                 throw new Error('download_transcode_forbidden');
             const sources = mediaSources(raw.MediaSources);
             if (!args.variantId && sources.length > 1)
@@ -126,22 +129,26 @@ export function createDownloads(options) {
             const container = typeof source.Container === 'string' ? source.Container.toLowerCase() : '';
             const runtime = ticks(source.RunTimeTicks);
             if (source.Protocol !== 'File' || source.IsRemote || source.RequiresOpening || source.RequiresClosing
-                || source.LiveStreamId || source.IsInfiniteStream || source.VideoType !== 'VideoFile'
+                || source.LiveStreamId || source.IsInfiniteStream || !audio && source.VideoType !== 'VideoFile'
                 || !/^[a-z0-9]{1,12}$/.test(container) || runtime === undefined || runtime === '0' || raw.PartCount > 1)
                 throw new Error('download_requires_single_file');
-            return request(host, 'GET', '/Videos/' + segment(source.Id) + '/AdditionalParts', { UserId: userId })
+            const original = () => {
+                host.log('debug', 'Jellyfin original download ready');
+                return { url: server + (audio ? '/Audio/' : '/Videos/') + itemPath + '/stream?' + query({
+                    static: true, MediaSourceId: source.Id }), container: container, headers: headers(), runtimeTicks: runtime,
+                    size: Number.isSafeInteger(source.Size) && source.Size > 0 ? source.Size : undefined };
+            };
+            // Only a video has further parts.
+            return (audio ? Promise.resolve({ Items: [] })
+                : request(host, 'GET', '/Videos/' + segment(source.Id) + '/AdditionalParts', { UserId: userId }))
                 .then(parts => {
                     if (!Array.isArray(parts.Items) || parts.Items.length)
                         throw new Error('download_requires_single_file');
-                    if (args.mode === 'original') {
-                        host.log('debug', 'Jellyfin original download ready');
-                        return { url: server + '/Videos/' + itemPath + '/stream?' + query({
-                            static: true, MediaSourceId: source.Id }), container: container, headers: headers(),
-                            size: Number.isSafeInteger(source.Size) && source.Size > 0 ? source.Size : undefined };
-                    }
+                    if (args.mode === 'original')
+                        return original();
                     const context = { maxBitrate: args.maxBitrate || 8000000, maxHeight: args.maxHeight || 0 };
                     const profile = deviceProfile(context, false);
-                    if (context.maxHeight) {
+                    if (context.maxHeight && !audio) {
                         const video = mediaStreams(source.MediaStreams).find(row => row.Type === 'Video');
                         if (!video || !Number.isSafeInteger(video.Width) || video.Width <= 0
                             || !Number.isSafeInteger(video.Height) || video.Height <= 0)
@@ -155,8 +162,8 @@ export function createDownloads(options) {
                     }
                     profile.Name = 'Spool download';
                     profile.DirectPlayProfiles = [];
-                    profile.TranscodingProfiles = [{ Type: 'Video', Container: 'mp4', Protocol: 'http', Context: 'Streaming',
-                        VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }];
+                    profile.TranscodingProfiles = [{ Type: audio ? 'Audio' : 'Video', Container: 'mp4', Protocol: 'http',
+                        Context: 'Streaming', VideoCodec: audio ? undefined : 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }];
                     profile.SubtitleProfiles = [];
                     return request(host, 'POST', '/Items/' + itemPath + '/PlaybackInfo', {}, {
                         UserId: userId, MediaSourceId: source.Id, StartTimeTicks: 0, MaxStreamingBitrate: profile.MaxStreamingBitrate,
@@ -170,14 +177,14 @@ export function createDownloads(options) {
                         try {
                             if (info.ErrorCode || !negotiated || negotiated.SupportsTranscoding !== true || !validSession(info.PlaySessionId))
                                 throw new Error('download_transcode_unavailable');
-                            url = progressiveUrl(negotiated.TranscodingUrl, args.itemId, source.Id, info.PlaySessionId);
+                            url = progressiveUrl(negotiated.TranscodingUrl, args.itemId, source.Id, info.PlaySessionId, audio);
                         } catch (error) {
                             if (!validSession(info.PlaySessionId))
                                 throw error;
                             return release(cleanup, host).then(() => { throw error; }, () => { throw error; });
                         }
                         host.log('debug', 'Jellyfin progressive download ready', { protocol: 'http', container: 'mp4' });
-                        return { url: url, container: 'mp4', headers: headers(), cleanup: cleanup };
+                        return { url: url, container: 'mp4', headers: headers(), runtimeTicks: runtime, cleanup: cleanup };
                     });
                 });
         });
