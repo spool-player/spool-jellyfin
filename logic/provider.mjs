@@ -412,7 +412,7 @@ export function createSource(configuration, sourceHost) {
                     users: publicUsers
                 }, availability));
             }).catch(error => {
-                if (error.redirect)
+                if (args.reportRedirect && error.redirect)
                     return { redirect: error.redirect };
                 throw error;
             });
