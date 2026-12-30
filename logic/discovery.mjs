@@ -18,7 +18,12 @@ function ipv6(host) {
 }
 
 function parse(input) {
-    const text = String(input || '').trim().replace(/\/+$/, '');
+    let text = String(input || '').trim().split(/[?#]/, 1)[0].replace(/\/+$/, '');
+    if (/^https?\/\//i.test(text))
+        throw new Error('invalid_server');
+    text = text.replace(/^((?:https?:\/\/)?[^/]+.*?)\/web(?:\/index\.html)?$/i, '$1');
+    if (/^[0-9a-f]*:[0-9a-f]*:[0-9a-f:]*$/i.test(text))
+        text = '[' + text + ']';
     const explicit = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
     const parts = /^(https?):\/\/(\[[0-9a-f:]+\]|[^/:?#@\s\\]+)(:\d+)?(\/[^?#\\\s]*)?$/i.exec(
         explicit ? text : 'https://' + text);

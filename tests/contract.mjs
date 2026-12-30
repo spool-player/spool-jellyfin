@@ -183,6 +183,13 @@ function baselineRepairs() {
         const candidates = input => login.serverCandidates({ server: input }).servers;
         const equal = (input, expected) => check(JSON.stringify(candidates(input)) === JSON.stringify(expected),
             'candidate order and supplied address components for ' + input);
+        for (const suffix of ['/web/index.html#!/home.html', '/web/#/home', '/web/', '/web/index.html', '?q=1', '#fragment'])
+            check(normalizeServer('https://media.example/base' + suffix) === 'https://media.example/base',
+                'browser addresses keep the server prefix');
+        check(normalizeServer('fd00::5') === 'http://[fd00::5]:8096', 'bare IPv6 gets brackets');
+        let rejected = false;
+        try { candidates('https//media.example'); } catch (error) { rejected = error.message === 'invalid_server'; }
+        check(rejected, 'a misspelled scheme is not a server');
         equal('media.example/base', ['https://media.example/base', 'http://media.example:8096/base', 'http://media.example/base']);
         equal('media.example:9000/base/', ['https://media.example:9000/base', 'http://media.example:9000/base']);
         equal('192.168.1.8/base', ['http://192.168.1.8:8096/base', 'https://192.168.1.8/base', 'http://192.168.1.8/base']);
@@ -191,8 +198,7 @@ function baselineRepairs() {
         equal('https://192.168.1.8:9000/base/', ['https://192.168.1.8:9000/base']);
         equal('http://media.example/base', ['http://media.example/base']);
         let invalid = Promise.resolve();
-        for (const input of ['', 'ftp://media.example', 'https://user:pass@media.example', 'media.example?q=1',
-            'media.example#fragment', 'media.example:0', 'media.example:65536', 'media.example\\evil',
+        for (const input of ['', 'ftp://media.example', 'https://user:pass@media.example', 'media.example:0', 'media.example:65536', 'media.example\\evil',
             'bad host', 'http://999.1.1.1', 'http://[:::1]', 'https://%65vil.example']) {
             invalid = invalid.then(() => fails(() => login.serverCandidates({ server: input }), 'invalid_server'));
         }
