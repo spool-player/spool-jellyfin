@@ -327,8 +327,20 @@ To try a checkout in Spool without releasing it, configure Spool with
 
 ## Releasing
 
-Release **0.2.25** adds **Download in browser** on supported desktops. The link includes
-your reusable sign-in key. Spool asks before opening it.
+Release **0.2.27** needs Spool 0.12.0 or later. It adds:
+
+- Save songs for offline use, as the original file or a smaller copy.
+- **Download in browser** on supported desktops. The link includes your reusable sign-in
+  key. Spool asks before opening it.
+- Songs above your quality limit play, and Spool says why something is converted.
+- A play counts once, also after a lost connection or offline, and carries its real date.
+- Search finds more series.
+- Sign in with an address copied from the browser; the usual ports are tried by themselves.
+- Live TV returns after a failed check and frees tuners it no longer uses.
+
+With Spool after 0.13.0, playlists, collections and artists show everything in the right
+order, random lists show each title once, skip buttons fit the version that plays, and
+audiobooks (`m4b`) can be saved.
 
 Release **0.2.18** needs a Spool build that knows the `liveTv` capability; older
 builds refuse the package and keep the provider they have. Publish it in the
