@@ -245,7 +245,10 @@ export function createSource(configuration, sourceHost) {
                 if (response.status === 401 || response.status === 403)
                     catalogue.invalidate();
                 host.log('warn', 'Jellyfin request rejected', { status: response.status, method: method });
-                throw new Error('http_' + response.status);
+                const error = new Error('http_' + response.status);
+                if (response.location && [301, 302, 307, 308].includes(response.status))
+                    error.redirect = response.location;
+                throw error;
             }
             if (response.body === '' || response.body === undefined)
                 return {};
@@ -408,6 +411,10 @@ export function createSource(configuration, sourceHost) {
                     server: base, id: info.Id, name: info.ServerName || '', version: info.Version || '',
                     users: publicUsers
                 }, availability));
+            }).catch(error => {
+                if (error.redirect)
+                    return { redirect: error.redirect };
+                throw error;
             });
         },
         authenticate: (args, host) => signIn(host, normalizeServer(args.server), '/Users/AuthenticateByName',

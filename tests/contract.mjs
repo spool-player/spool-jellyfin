@@ -768,7 +768,16 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(collectionOrder).then(randomOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
+    const probe = createSource({}, { device: device });
+    let probes = 0;
+    return probe.probe({ server: 'https://media.example' }, {
+        log: () => {}, isLogEnabled: () => false,
+        http: () => {
+            ++probes;
+            return Promise.resolve({ status: 302, location: 'https://other.example/' });
+        }
+    }).then(result => check(result.redirect === 'https://other.example/' && probes === 1,
+        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
         .then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
