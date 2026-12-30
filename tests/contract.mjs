@@ -634,6 +634,21 @@ function playlistBrowse() {
     });
 }
 
+// A collection comes in the order its server keeps it in.
+function collectionOrder() {
+    const source = account('ua', 't');
+    const fixture = server({ 'GET /Items': { TotalRecordCount: 1, Items: [{ Id: 'z' }] } });
+    const asked = args => source.browse(Object.assign({ parentId: 'box', recursive: false, limit: 3 }, args), fixture.host)
+        .then(() => fixture.calls[fixture.calls.length - 1].url);
+    return asked({ parentType: 'BoxSet' }).then(url => {
+        check(url.includes('ParentId=box') && !/SortBy|SortOrder/.test(url), 'a collection keeps the order of the server');
+        return asked({ parentType: 'BoxSet', sortBy: 'PremiereDate', sortOrder: 'Descending' });
+    }).then(url => {
+        check(url.includes('SortBy=PremiereDate') && url.includes('SortOrder=Descending'), 'an order asked for wins');
+        return asked({});
+    }).then(url => check(url.includes('SortBy=SortName'), 'every other listing is sorted by name'));
+}
+
 export function run() {
     step = 'inherited artwork owners';
     const inherited = { Id: 'episode', Type: 'Episode', SeriesId: 'series',
@@ -711,7 +726,7 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
+    return playlistBrowse().then(collectionOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
         .then(hardeningContracts).then(metadataContracts).then(previewContracts).then(() => downloadContracts())
         .then(capabilityAvailability).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(catalogueContracts)
         .then(() => settingsContracts()).then(() => remoteContracts()).then(() => liveTvContracts()).then(routeContracts).then(() => {
